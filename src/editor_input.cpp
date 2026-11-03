@@ -275,10 +275,13 @@ void Editor::deleteSelection() {
         std::swap(startLine, endLine);
         std::swap(startColumn, endColumn);
     }
-    lines[startLine].erase(startColumn);
-    lines[startLine] += lines[endLine].substr(endColumn);
-    if (endLine > startLine)
+    if (startLine == endLine) {
+        lines[startLine].erase(startColumn, endColumn - startColumn);
+    } else {
+        lines[startLine].erase(startColumn);
+        lines[startLine] += lines[endLine].substr(endColumn);
         lines.erase(lines.begin() + startLine + 1, lines.begin() + endLine + 1);
+    }
     cursorLine = startLine;
     cursorColumn = startColumn;
     clearSelection();

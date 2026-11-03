@@ -1,0 +1,52 @@
+# Font Rendering Test
+
+A C++17 text editor and rendering benchmark with Linux/X11 and Windows backends. The Linux benchmark compares SDL, GLFW, and X11 window paths with FreeType, Cairo, pixel-font, and OpenGL text renderers.
+
+## Build Everything
+
+On Debian or Ubuntu, install the native and MinGW build dependencies:
+
+```sh
+sudo apt-get update
+sudo apt-get install -y build-essential cmake ninja-build pkg-config \
+  libfreetype-dev libx11-dev libxext-dev libgl1-mesa-dev \
+  libsdl2-dev libglfw3-dev libcairo2-dev curl ca-certificates xz-utils \
+  gcc-mingw-w64-x86-64 g++-mingw-w64-x86-64 binutils-mingw-w64-x86-64
+```
+
+Run the shared build script from the repository root:
+
+```sh
+./scripts/build-all.sh
+```
+
+This builds the Linux editor and benchmark, runs the CTest suite, builds FreeType for Windows, and cross-compiles the Windows editor. Outputs go under the ignored `build-all/` directory. Set `BUILD_WINDOWS=0` to build and test Linux only, or set `BUILD_ROOT` to choose another output directory.
+
+The cross-build fetches the pinned FreeType 2.12.1 source release. Its optional BZip2, PNG, HarfBuzz, and Brotli integrations are disabled for the Windows dependency build.
+
+## Docker
+
+Build the toolchain image and run it with the repository mounted so build outputs remain on the host:
+
+```sh
+docker build -t font-rendering-builder .
+docker run --rm -v "$PWD:/workspace" font-rendering-builder
+```
+
+Docker writes its build outputs to the ignored `build-docker/` directory so its CMake caches do not conflict with host builds.
+
+## GitLab CI
+
+The `.gitlab-ci.yml` pipeline installs the same toolchain dependencies and runs `scripts/build-all.sh`. On success, it retains the Linux editor, Linux benchmark, and Windows executable as downloadable artifacts.
+
+## Manual Linux Build
+
+To configure the native targets without the cross-build script:
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure
+```
+
+Run the editor with `./build/citetext`. The benchmark executable is `./build/bench`.

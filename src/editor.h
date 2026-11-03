@@ -40,6 +40,8 @@ public:
     int runBenchmark(int frames, const char* screenshotPath);
 
 private:
+    friend struct EditorTestAccess;
+
     using Clock = std::chrono::steady_clock;
 
     bool renderIfDirty();

@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 project(citetext CXX)
+include(CTest)
 
 option(BUILD_BENCHMARKS "Build the backend benchmark executable" ON)
 option(EDITOR_ENABLE_OPENGL "Build GL support into citetext" ON)
@@ -89,6 +90,14 @@ if(EDITOR_ENABLE_OPENGL)
 endif()
 
 target_link_libraries(editor_runtime PUBLIC editor_platform editor_renderer)
+
+if(BUILD_TESTING AND NOT WIN32)
+  add_executable(editor_input_tests tests/editor_input_tests.cpp)
+  target_include_directories(editor_input_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+  target_link_libraries(editor_input_tests PRIVATE editor_runtime)
+  target_compile_options(editor_input_tests PRIVATE -Wall -Wextra)
+  add_test(NAME editor_input_tests COMMAND editor_input_tests)
+endif()
 
 add_executable(citetext src/lazy_gl_editor.cpp)
 target_include_directories(citetext PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
