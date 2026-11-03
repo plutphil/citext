@@ -24,6 +24,16 @@ This builds the Linux editor and benchmark, runs the CTest suite, builds FreeTyp
 
 The cross-build fetches the pinned FreeType 2.12.1 source release. Its optional BZip2, PNG, HarfBuzz, and Brotli integrations are disabled for the Windows dependency build.
 
+## Cross-Platform Regression Workflow
+
+On a desktop session with X11, Wine, and ImageMagick installed, run:
+
+```sh
+./scripts/test-platforms.sh
+```
+
+This builds both platforms, runs the Linux input tests and simulated Win32 message tests under Wine, then replays typing, View-menu clicks, line-number toggling, vertical scroll down/up, caret blinking after scrolling, and horizontal scrolling in both software renderers. It saves a screenshot after each action and fails if any corresponding frame has different dimensions or pixels. PPM captures, optional PNG previews, and logs are written to the ignored `screenshots/platform-test/` directory. Pass a different source file as the first argument to use it for the replay.
+
 ## Docker
 
 Build the toolchain image and run it with the repository mounted so build outputs remain on the host:

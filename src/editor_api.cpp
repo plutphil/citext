@@ -7,12 +7,12 @@ namespace lazy_editor {
 struct Editor::Impl {
     ::Editor editor;
 
-    Impl(const char* path, RendererBackend backend, bool fullscreen)
-        : editor(path, backend == RendererBackend::Software, fullscreen) {}
+    Impl(const char* path, RendererBackend backend, bool fullscreen, bool backendExplicit, bool restoreLastFile)
+        : editor(path, backend == RendererBackend::Software, fullscreen, backendExplicit, restoreLastFile) {}
 };
 
-Editor::Editor(const char* path, RendererBackend backend, bool fullscreen)
-    : impl_(std::make_unique<Impl>(path, backend, fullscreen)) {}
+Editor::Editor(const char* path, RendererBackend backend, bool fullscreen, bool backendExplicit, bool restoreLastFile)
+    : impl_(std::make_unique<Impl>(path, backend, fullscreen, backendExplicit, restoreLastFile)) {}
 
 Editor::~Editor() = default;
 

@@ -2,6 +2,10 @@
 
 #include <X11/keysym.h>
 
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -59,6 +63,26 @@ struct EditorTestAccess {
         return {editor.lines, editor.cursorLine, editor.cursorColumn, editor.menuOpen,
                 static_cast<int>(editor.mode), editor.pointerOverEditorArea, editor.rendererBackend()};
     }
+
+            static void roundTripPreferences(const std::filesystem::path& document) {
+            {
+                Editor editor(document.string().c_str(), true, false);
+                editor.adjustSetting(1, 1);
+        #if EDITOR_ENABLE_OPENGL
+                editor.adjustSetting(11, 1);
+        #endif
+            }
+            Editor restored(nullptr, false, false, false, true);
+            require(restored.filePath == document.string(), "startup should restore the last opened document");
+            require(restored.tabWidth == 5, "settings should survive an editor restart");
+        #if EDITOR_ENABLE_OPENGL
+            require(restored.rendererBackend() == RendererBackend::OpenGL,
+                "the configured renderer should be selected at startup");
+        #else
+            require(restored.rendererBackend() == RendererBackend::Software,
+                "renderer selection should fall back to software without OpenGL support");
+        #endif
+            }
 };
 
 static bool sameState(const EditorTestAccess::State& left, const EditorTestAccess::State& right) {
@@ -90,6 +114,23 @@ int main() {
 #else
     require(otherRendererState.backend == RendererBackend::Software, "comparison instance should fall back to software when OpenGL is disabled");
 #endif
+
+    const auto tempRoot = std::filesystem::temp_directory_path() /
+        ("citetext-preferences-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(tempRoot);
+    const char* previousConfigHome = std::getenv("XDG_CONFIG_HOME");
+    const bool hadConfigHome = previousConfigHome != nullptr;
+    const std::string savedConfigHome = hadConfigHome ? previousConfigHome : "";
+    setenv("XDG_CONFIG_HOME", tempRoot.string().c_str(), 1);
+    const auto document = tempRoot / "remembered file.txt";
+    {
+        std::ofstream output(document);
+        output << "remember me\n";
+    }
+    EditorTestAccess::roundTripPreferences(document);
+    if (hadConfigHome) setenv("XDG_CONFIG_HOME", savedConfigHome.c_str(), 1);
+    else unsetenv("XDG_CONFIG_HOME");
+    std::filesystem::remove_all(tempRoot);
 
     std::cout << "Dummy input events match across X11 software and configured renderer modes.\n";
     return 0;

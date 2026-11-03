@@ -140,7 +140,8 @@ void Editor::draw() {
 
 void Editor::drawCaretLine() {
     if (mode != Mode::Normal || menuOpen >= 0 || cursorLine < scroll || cursorLine >= scroll + size_t(visibleRows())) return;
-#if EDITOR_ENABLE_OPENGL
+#if EDITOR_ENABLE_OPENGL && !defined(_WIN32)
+    // Front-buffer drawing is unreliable under Windows DWM; fall through to a full redraw there.
     if (rendererBackend() == RendererBackend::OpenGL) {
     if (!glReady) return;
     bool blockComment = false;
@@ -492,12 +493,14 @@ void Editor::drawModal() {
     int closeX = px + panelWidth - scaleUi(36);
     drawRect(float(closeX), float(py + scaleUi(4)), float(closeSize), float(closeSize), 0.20f, 0.22f, 0.26f);
     drawText("X", float(closeX + scaleUi(9)), baselineIn(py + scaleUi(4), closeSize), fg[0], fg[1], fg[2]);
-    const char* names[] = {"Font size", "Tab width", "Blinking caret", "Highlight current line", "UI zoom", "UI font size", "Caret width", "Scrollbar width", "Text padding", "Line numbers"};
+    const char* names[] = {"Font size", "Tab width", "Blinking caret", "Highlight current line", "UI zoom", "UI font size", "Caret width", "Scrollbar width", "Text padding", "Line numbers", "Active renderer", "Renderer next launch"};
     std::string values[] = {std::to_string(fontSize), std::to_string(tabWidth), blinkEnabled ? "On" : "Off",
                             highlightLine ? "On" : "Off", std::to_string(uiZoomPercent) + "%",
                             std::to_string(uiFontSize) + " px", std::to_string(caretWidth) + " px",
                             std::to_string(scrollbarWidth) + " px", std::to_string(textPadding) + " px",
-                            lineNumbers ? "On" : "Off"};
+                            lineNumbers ? "On" : "Off",
+                            rendererBackend() == RendererBackend::Software ? "Software" : "OpenGL",
+                            preferredSoftware ? "Software" : "OpenGL"};
     for (int i = 0; i < kSettingsRows; ++i) {
         int top = py + scaleUi(48) + i * rowHeight;
         if (i == settingsRow)
@@ -512,6 +515,8 @@ void Editor::drawModal() {
                      0.05f, 0.06f, 0.08f);
             if (lineNumbers)
                 drawText("x", float(checkX + scaleUi(5)), baseline, fg[0], fg[1], fg[2]);
+        } else if (i == 10) {
+            drawText(values[i], float(boxX + scaleUi(60)) - textWidth(values[i]) / 2.f, baseline, fg[0], fg[1], fg[2]);
         } else {
             drawRect(float(boxX), float(top + scaleUi(4)), float(scaleUi(120)), float(rowHeight - scaleUi(10)), 0.05f, 0.06f, 0.08f);
             drawText("<", float(boxX + scaleUi(8)), baseline, fg[0], fg[1], fg[2]);

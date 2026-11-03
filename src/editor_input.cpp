@@ -13,6 +13,7 @@
 #include <cstdlib>
 #ifdef _WIN32
 #include <fstream>
+#include <filesystem>
 #endif
 #include <string>
 #include <utility>
@@ -66,6 +67,13 @@ void Editor::handlePointerMove(int x, int y) {
             dirty = true;
         }
     }
+}
+
+void Editor::cancelPointerDrag() {
+    if (draggingScrollbar || draggingHorizontalScrollbar || draggingSelection) dirty = true;
+    draggingScrollbar = false;
+    draggingHorizontalScrollbar = false;
+    draggingSelection = false;
 }
 
 bool Editor::handleKey(const EditorKeyEvent& event) {
@@ -459,6 +467,7 @@ void Editor::changeFontSize(int requested) {
     title = "Lazy Text Editor - " + std::to_string(fontSize) + " px";
     updateWindowTitle();
     dirty = true;
+    savePreferences();
 }
 
 void Editor::changeUiZoom(int requested) {
@@ -467,6 +476,7 @@ void Editor::changeUiZoom(int requested) {
     uiZoomPercent = next;
     ensureCaretHorizontallyVisible();
     dirty = true;
+    savePreferences();
 }
 
 void Editor::changeUiFontSize(int requested) {
@@ -493,6 +503,7 @@ void Editor::changeUiFontSize(int requested) {
         return;
     }
     dirty = true;
+    savePreferences();
 }
 
 bool Editor::handleModalKey(EditorKey key, const std::string& text) {
@@ -510,6 +521,7 @@ bool Editor::handleModalKey(EditorKey key, const std::string& text) {
                 clearSelection();
                 title = "Lazy Text Editor - " + filePath;
                 updateWindowTitle();
+                savePreferences();
                 mode = Mode::Normal;
             } else {
                 filePath = previous;
@@ -553,8 +565,13 @@ void Editor::adjustSetting(int row, int delta) {
         lineNumbers = !lineNumbers;
         horizontalScroll = std::min(horizontalScroll, maxHorizontalScroll());
         ensureCaretHorizontallyVisible();
+    } else if (row == 11) {
+#if EDITOR_ENABLE_OPENGL
+        preferredSoftware = !preferredSoftware;
+#endif
     }
     dirty = true;
+    if (row != 0 && row != 4 && row != 5) savePreferences();
 }
 
 void Editor::handleModalClick(const EditorPointerEvent& event) {
@@ -585,26 +602,37 @@ void Editor::handleModalClick(const EditorPointerEvent& event) {
 
 void Editor::openFile() {
 #ifdef _WIN32
-    char selectedPath[32768]{};
-    if (!filePath.empty()) std::snprintf(selectedPath, sizeof(selectedPath), "%s", filePath.c_str());
-    static char filter[] = "Text files\0*.txt\0All files\0*.*\0\0";
-    OPENFILENAMEA dialog{};
+    wchar_t selectedPath[32768]{};
+    if (!filePath.empty())
+        MultiByteToWideChar(CP_UTF8, 0, filePath.c_str(), -1, selectedPath, int(std::size(selectedPath)));
+    static wchar_t filter[] = L"Text files\0*.txt\0All files\0*.*\0\0";
+    OPENFILENAMEW dialog{};
     dialog.lStructSize = sizeof(dialog);
     dialog.hwndOwner = window;
     dialog.lpstrFilter = filter;
     dialog.lpstrFile = selectedPath;
-    dialog.nMaxFile = DWORD(sizeof(selectedPath));
+    dialog.nMaxFile = DWORD(std::size(selectedPath));
     dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY;
-    if (GetOpenFileNameA(&dialog)) {
-        std::string previous = filePath;
-        filePath = selectedPath;
-        if (loadFile()) {
-            cursorLine = cursorColumn = scroll = 0;
-            clearSelection();
-            title = "Lazy Text Editor - " + filePath;
-            updateWindowTitle();
-        } else {
-            filePath = previous;
+    if (GetOpenFileNameW(&dialog)) {
+        int utf8Count = WideCharToMultiByte(CP_UTF8, 0, selectedPath, -1, nullptr, 0, nullptr, nullptr);
+        if (utf8Count > 0) {
+            std::string selectedUtf8(size_t(utf8Count), '\0');
+            if (!WideCharToMultiByte(CP_UTF8, 0, selectedPath, -1, selectedUtf8.data(), utf8Count, nullptr, nullptr)) {
+                dirty = true;
+                return;
+            }
+            selectedUtf8.resize(size_t(utf8Count - 1));
+            std::string previous = filePath;
+            filePath = std::move(selectedUtf8);
+            if (loadFile()) {
+                cursorLine = cursorColumn = scroll = 0;
+                clearSelection();
+                title = "Lazy Text Editor - " + filePath;
+                updateWindowTitle();
+                savePreferences();
+            } else {
+                filePath = previous;
+            }
         }
     }
     dirty = true;
@@ -644,6 +672,7 @@ void Editor::openFile() {
             clearSelection();
             title = "Lazy Text Editor - " + filePath;
             updateWindowTitle();
+            savePreferences();
         } else {
             filePath = previous;
         }
@@ -653,8 +682,9 @@ void Editor::openFile() {
 }
 
 bool Editor::loadFile() {
+    savePreferences();
 #ifdef _WIN32
-    std::ifstream file(filePath, std::ios::binary);
+    std::ifstream file(std::filesystem::u8path(filePath), std::ios::binary);
     if (!file) return false;
     lines.clear();
     std::string line;
@@ -684,6 +714,21 @@ bool Editor::loadFile() {
 
 void Editor::saveFile() {
     if (filePath.empty()) filePath = "untitled.txt";
+#ifdef _WIN32
+    std::ofstream file(std::filesystem::u8path(filePath), std::ios::binary);
+    if (!file) {
+        std::fprintf(stderr, "Could not save %s\n", filePath.c_str());
+        return;
+    }
+    for (const auto& line : lines) {
+        file.write(line.data(), std::streamsize(line.size()));
+        file.put('\n');
+    }
+    if (!file) {
+        std::fprintf(stderr, "Could not save %s\n", filePath.c_str());
+        return;
+    }
+#else
     FILE* file = std::fopen(filePath.c_str(), "wb");
     if (!file) {
         std::perror("save");
@@ -691,5 +736,6 @@ void Editor::saveFile() {
     }
     for (const auto& line : lines) std::fprintf(file, "%s\n", line.c_str());
     std::fclose(file);
+#endif
     std::printf("Saved %s\n", filePath.c_str());
 }

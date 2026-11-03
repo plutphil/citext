@@ -30,9 +30,17 @@
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+bool editorKeyEventFromNativeMessage(UINT message, WPARAM wParam, bool control, bool shift, bool alt,
+                                     EditorKeyEvent& event);
+bool editorTextEventFromNativeMessage(UINT message, WPARAM wParam, bool control, bool shift, bool alt,
+                                      EditorKeyEvent& event);
+#endif
+
 class Editor {
 public:
-    explicit Editor(const char* path, bool x11Only = false, bool fullscreen = false);
+    explicit Editor(const char* path, bool x11Only = false, bool fullscreen = false,
+                    bool backendExplicit = true, bool restoreLastFile = false);
     ~Editor();
     bool initializeWindow();
     void updateWindowTitle();
@@ -45,6 +53,9 @@ private:
     using Clock = std::chrono::steady_clock;
 
     bool renderIfDirty();
+#ifdef _WIN32
+    bool dispatchWin32InputMessage(const MSG& message, bool control, bool shift, bool alt, bool& open);
+#endif
     bool initializeNativeWindow();
     bool saveScreenshot(const char* path);
     static double elapsed(Clock::time_point from);
@@ -70,6 +81,7 @@ private:
     int scrollbarThumbHeight(int track) const;
     void handleButtonPress(const EditorPointerEvent& event);
     void handlePointerMove(int x, int y);
+    void cancelPointerDrag();
     void placeCaret(int x, int y);
     bool hasSelection() const;
     void clearSelection();
@@ -124,6 +136,8 @@ private:
     bool handleModalKey(EditorKey key, const std::string& text);
     void adjustSetting(int row, int delta);
     void drawModal();
+    void loadPreferences(bool backendExplicit, bool restoreLastFile);
+    void savePreferences() const;
 
 #ifdef _WIN32
     HWND window = nullptr;
@@ -201,6 +215,6 @@ private:
     enum class Mode { Normal, Open, Settings } mode = Mode::Normal;
     std::string promptText, promptError;
     int settingsRow = 0, tabWidth = 4;
-    bool blinkEnabled = true, highlightLine = true, lineNumbers = false;
-    static constexpr int kPanelWidth = 400, kPanelHeight = 426, kSettingsRowHeight = 36, kSettingsRows = 10;
+    bool blinkEnabled = true, highlightLine = true, lineNumbers = false, preferredSoftware = false;
+    static constexpr int kPanelWidth = 400, kPanelHeight = 500, kSettingsRowHeight = 36, kSettingsRows = 12;
 };

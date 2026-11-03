@@ -9,12 +9,16 @@ int main(int argc, char** argv) {
     bool fullscreen = false;
     bool benchmark = false;
     bool benchmarkGL = false;
+    bool rendererExplicit = false;
     const char* path = nullptr;
     const char* screenshotPath = nullptr;
     int frames = 60;
     for (int i = 1; i < argc; ++i) {
         std::string argument = argv[i];
-        if (argument == "--x11-only") x11Only = true;
+        if (argument == "--x11-only") {
+            x11Only = true;
+            rendererExplicit = true;
+        }
         else if (argument == "--fullscreen") fullscreen = true;
         else if (argument == "--benchmark") {
             if (++i >= argc) {
@@ -29,6 +33,7 @@ int main(int argc, char** argv) {
             benchmark = true;
             benchmarkGL = backend == "gl";
             x11Only = !benchmarkGL;
+            rendererExplicit = true;
         } else if (argument == "--frames") {
             if (++i >= argc) {
                 std::fprintf(stderr, "--frames requires a positive count\n");
@@ -64,7 +69,7 @@ int main(int argc, char** argv) {
 #endif
     lazy_editor::Editor editor(path,
                                x11Only ? RendererBackend::Software : RendererBackend::OpenGL,
-                               fullscreen);
+                               fullscreen, rendererExplicit, path == nullptr && !benchmark);
     if (benchmark) return editor.runBenchmark(frames, screenshotPath);
     if (!editor.initializeWindow()) return 1;
     return editor.run();

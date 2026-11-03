@@ -31,6 +31,10 @@ dependency_root="$build_root/deps"
 freetype_archive="$dependency_root/freetype-$freetype_version.tar.xz"
 freetype_source="$dependency_root/freetype-$freetype_version"
 freetype_prefix="$build_root/windows-freetype"
+windows_test_emulator=""
+if command -v wine >/dev/null 2>&1; then
+    windows_test_emulator=$(command -v wine)
+fi
 mkdir -p "$dependency_root"
 
 if [ ! -f "$freetype_archive" ]; then
@@ -71,5 +75,11 @@ cmake -S "$project_root" -B "$build_root/windows" -G Ninja \
     -DFREETYPE_INCLUDE_DIR_ft2build="$freetype_prefix/include/freetype2" \
     -DFREETYPE_LIBRARY_RELEASE="$freetype_prefix/lib/libfreetype.a" \
     -DBUILD_BENCHMARKS=OFF \
-    -DBUILD_TESTING=OFF
+    -DBUILD_TESTING=ON \
+    ${windows_test_emulator:+-DCMAKE_CROSSCOMPILING_EMULATOR="$windows_test_emulator"}
 cmake --build "$build_root/windows" --parallel "$build_jobs"
+if [ -n "$windows_test_emulator" ]; then
+    ctest --test-dir "$build_root/windows" --output-on-failure
+else
+    printf '%s\n' 'Windows regression tests were built but not run (Wine is unavailable).'
+fi

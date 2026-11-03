@@ -10,7 +10,9 @@ class Editor {
 public:
     explicit Editor(const char* path = nullptr,
                     RendererBackend backend = RendererBackend::OpenGL,
-                    bool fullscreen = false);
+                    bool fullscreen = false,
+                    bool backendExplicit = true,
+                    bool restoreLastFile = false);
     ~Editor();
 
     Editor(const Editor&) = delete;

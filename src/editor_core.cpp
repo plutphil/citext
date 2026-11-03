@@ -13,7 +13,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
 #include <numeric>
+#include <sstream>
 #ifndef _WIN32
 #include <sys/select.h>
 #include <sys/ipc.h>
@@ -24,16 +28,98 @@ using namespace std::chrono;
 
 namespace {
 
+std::filesystem::path preferencesFilePath() {
+#ifdef _WIN32
+    const char* base = std::getenv("APPDATA");
+    if (!base || !*base) return {};
+    return std::filesystem::path(base) / "citetext" / "settings.ini";
+#else
+    const char* configHome = std::getenv("XDG_CONFIG_HOME");
+    if (configHome && *configHome) return std::filesystem::path(configHome) / "citetext" / "settings.ini";
+    const char* home = std::getenv("HOME");
+    if (!home || !*home) return {};
+    return std::filesystem::path(home) / ".config" / "citetext" / "settings.ini";
+#endif
+}
+
 }  // namespace
 
-Editor::Editor(const char* path, bool softwareOnly, bool useFullscreen)
+Editor::Editor(const char* path, bool softwareOnly, bool useFullscreen, bool backendExplicit, bool restoreLastFile)
     : filePath(path ? path : ""), x11Only(softwareOnly), fullscreen(useFullscreen) {
+    start = Clock::now();
+    loadPreferences(backendExplicit, restoreLastFile);
 #if !EDITOR_ENABLE_OPENGL
     x11Only = true;
 #endif
-    start = Clock::now();
-    if (!filePath.empty()) loadFile();
+    if (!filePath.empty() && loadFile()) {
+        title = "Lazy Text Editor - " + filePath;
+        if (path) savePreferences();
+    } else if (!path) {
+        filePath.clear();
+    }
     if (lines.empty()) lines.emplace_back();
+}
+
+void Editor::loadPreferences(bool backendExplicit, bool restoreLastFile) {
+    std::ifstream input(preferencesFilePath());
+    std::string lastFile;
+    std::string line;
+    bool rendererConfigured = false;
+    while (std::getline(input, line)) {
+        const size_t separator = line.find('=');
+        if (separator == std::string::npos) continue;
+        const std::string key = line.substr(0, separator);
+        const std::string value = line.substr(separator + 1);
+        try {
+            if (key == "font_size") fontSize = std::clamp(std::stoi(value), 8, 96);
+            else if (key == "tab_width") tabWidth = std::clamp(std::stoi(value), 1, 8);
+            else if (key == "blink_enabled") blinkEnabled = std::stoi(value) != 0;
+            else if (key == "highlight_line") highlightLine = std::stoi(value) != 0;
+            else if (key == "ui_zoom") uiZoomPercent = std::clamp(std::stoi(value), 50, 200);
+            else if (key == "ui_font_size") uiFontSize = std::clamp(std::stoi(value), 8, 48);
+            else if (key == "caret_width") caretWidth = std::clamp(std::stoi(value), 1, 12);
+            else if (key == "scrollbar_width") scrollbarWidth = std::clamp(std::stoi(value), 16, 32);
+            else if (key == "text_padding") textPadding = std::clamp(std::stoi(value), 0, 16);
+            else if (key == "line_numbers") lineNumbers = std::stoi(value) != 0;
+            else if (key == "renderer") {
+                preferredSoftware = value == "software";
+                rendererConfigured = true;
+            }
+            else if (key == "last_file") {
+                std::istringstream parser(value);
+                parser >> std::quoted(lastFile);
+            }
+        } catch (const std::exception&) {
+        }
+    }
+    if (filePath.empty() && restoreLastFile) filePath = lastFile;
+    if (!rendererConfigured) preferredSoftware = x11Only;
+    if (!backendExplicit && rendererConfigured) x11Only = preferredSoftware;
+#if !EDITOR_ENABLE_OPENGL
+    preferredSoftware = true;
+#endif
+}
+
+void Editor::savePreferences() const {
+    const std::filesystem::path path = preferencesFilePath();
+    if (path.empty()) return;
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    if (error) return;
+    std::ofstream output(path, std::ios::trunc);
+    if (!output) return;
+    output << "font_size=" << fontSize << '\n'
+           << "tab_width=" << tabWidth << '\n'
+           << "blink_enabled=" << int(blinkEnabled) << '\n'
+           << "highlight_line=" << int(highlightLine) << '\n'
+           << "ui_zoom=" << uiZoomPercent << '\n'
+           << "ui_font_size=" << uiFontSize << '\n'
+           << "caret_width=" << caretWidth << '\n'
+           << "scrollbar_width=" << scrollbarWidth << '\n'
+           << "text_padding=" << textPadding << '\n'
+           << "line_numbers=" << int(lineNumbers) << '\n'
+           << "renderer=" << (preferredSoftware ? "software" : "opengl") << '\n'
+           << "last_file=" << std::quoted(filePath) << '\n';
 }
 
 Editor::~Editor() {
@@ -259,6 +345,60 @@ bool Editor::saveScreenshot(const char* path) {
 #endif
 }
 
+#ifdef _WIN32
+bool Editor::dispatchWin32InputMessage(const MSG& message, bool control, bool shift, bool alt, bool& open) {
+    int x = int(short(LOWORD(message.lParam)));
+    int y = int(short(HIWORD(message.lParam)));
+    if (message.message == WM_MOUSEMOVE) {
+        handlePointerMove(x, y);
+        return true;
+    }
+    if (message.message == WM_LBUTTONDOWN) {
+        if (window) {
+            SetCapture(window);
+            SetFocus(window);
+        }
+        handleButtonPress({x, y, 1, control, shift});
+        return true;
+    }
+    if (message.message == WM_LBUTTONUP) {
+        if (window && GetCapture() == window) ReleaseCapture();
+        cancelPointerDrag();
+        return true;
+    }
+    if (message.message == WM_MOUSEWHEEL) {
+        POINT point{x, y};
+        if (window) ScreenToClient(window, &point);
+        int button = GET_WHEEL_DELTA_WPARAM(message.wParam) > 0 ? 4 : 5;
+        handleButtonPress({point.x, point.y, button,
+                           (GET_KEYSTATE_WPARAM(message.wParam) & MK_CONTROL) != 0,
+                           (GET_KEYSTATE_WPARAM(message.wParam) & MK_SHIFT) != 0});
+        return true;
+    }
+    if (message.message == WM_CAPTURECHANGED) {
+        cancelPointerDrag();
+        return true;
+    }
+
+    if (message.message == WM_KEYDOWN || message.message == WM_SYSKEYDOWN) {
+        EditorKeyEvent event{};
+        if (!editorKeyEventFromNativeMessage(message.message, message.wParam, control, shift, alt, event))
+            return false;
+        open = handleKey(event);
+        return true;
+    }
+
+    if (message.message == WM_CHAR || message.message == WM_SYSCHAR) {
+        EditorKeyEvent event{};
+        if (!editorTextEventFromNativeMessage(message.message, message.wParam, control, shift, alt, event))
+            return false;
+        open = handleKey(event);
+        return true;
+    }
+    return false;
+}
+#endif
+
 int Editor::run() {
 #ifdef _WIN32
     bool open = true;
@@ -271,7 +411,10 @@ int Editor::run() {
                 break;
             }
             partialRedrawLine = -1;
-            switch (message.message) {
+            bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+            bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+            bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+            if (!dispatchWin32InputMessage(message, control, shift, alt, open)) switch (message.message) {
                 case WM_SIZE:
                     width = std::max(1, int(LOWORD(message.lParam)));
                     height = std::max(1, int(HIWORD(message.lParam)));
@@ -283,61 +426,6 @@ int Editor::run() {
                     BeginPaint(window, &paint);
                     EndPaint(window, &paint);
                     dirty = true;
-                    break;
-                }
-                case WM_MOUSEMOVE:
-                    handlePointerMove(int(short(LOWORD(message.lParam))), int(short(HIWORD(message.lParam))));
-                    break;
-                case WM_LBUTTONDOWN:
-                    SetCapture(window);
-                    SetFocus(window);
-                    handleButtonPress({int(short(LOWORD(message.lParam))), int(short(HIWORD(message.lParam))), 1,
-                                       (GetKeyState(VK_CONTROL) & 0x8000) != 0,
-                                       (GetKeyState(VK_SHIFT) & 0x8000) != 0});
-                    break;
-                case WM_LBUTTONUP:
-                    ReleaseCapture();
-                    if (draggingScrollbar || draggingHorizontalScrollbar || draggingSelection) dirty = true;
-                    draggingScrollbar = false;
-                    draggingHorizontalScrollbar = false;
-                    draggingSelection = false;
-                    break;
-                case WM_MOUSEWHEEL: {
-                    POINT point{int(short(LOWORD(message.lParam))), int(short(HIWORD(message.lParam)))};
-                    ScreenToClient(window, &point);
-                    int button = GET_WHEEL_DELTA_WPARAM(message.wParam) > 0 ? 4 : 5;
-                    handleButtonPress({point.x, point.y, button,
-                                       (GET_KEYSTATE_WPARAM(message.wParam) & MK_CONTROL) != 0,
-                                       (GET_KEYSTATE_WPARAM(message.wParam) & MK_SHIFT) != 0});
-                    break;
-                }
-                case WM_KEYDOWN: {
-                    EditorKeyEvent event{};
-                    unsigned int key = unsigned(message.wParam);
-                    if (key >= 'a' && key <= 'z') key -= 'a' - 'A';
-                    event.key = editorKeyFromNative(key);
-                    event.control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
-                    event.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-                    event.alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
-                    bool specialKey = event.key == EditorKey::Backspace || event.key == EditorKey::Tab ||
-                                      event.key == EditorKey::Enter || event.key == EditorKey::Escape ||
-                                      event.key == EditorKey::Home || event.key == EditorKey::Left ||
-                                      event.key == EditorKey::Up || event.key == EditorKey::Right ||
-                                      event.key == EditorKey::Down || event.key == EditorKey::End ||
-                                      event.key == EditorKey::Delete;
-                    if (event.key != EditorKey::Unknown && (event.control || event.alt || specialKey))
-                        open = handleKey(event);
-                    TranslateMessage(&message);
-                    break;
-                }
-                case WM_CHAR: {
-                    if (message.wParam >= 32 && message.wParam < 127 &&
-                        (GetKeyState(VK_CONTROL) & 0x8000) == 0) {
-                        EditorKeyEvent event{};
-                        event.text.push_back(char(message.wParam));
-                        event.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-                        open = handleKey(event);
-                    }
                     break;
                 }
                 default:
