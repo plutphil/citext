@@ -1,0 +1,730 @@
+#include "editor.h"
+
+#ifndef _WIN32
+#include <X11/keysym.h>
+#else
+#include <commdlg.h>
+#include <windowsx.h>
+#endif
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <numeric>
+#ifndef _WIN32
+#include <sys/select.h>
+#include <sys/ipc.h>
+#include <sys/shm.h>
+#endif
+
+using namespace std::chrono;
+
+namespace {
+
+}  // namespace
+
+Editor::Editor(const char* path, bool softwareOnly, bool useFullscreen)
+    : filePath(path ? path : ""), x11Only(softwareOnly), fullscreen(useFullscreen) {
+#if !EDITOR_ENABLE_OPENGL
+    x11Only = true;
+#endif
+    start = Clock::now();
+    if (!filePath.empty()) loadFile();
+    if (lines.empty()) lines.emplace_back();
+}
+
+Editor::~Editor() {
+#ifdef _WIN32
+#if EDITOR_ENABLE_OPENGL
+    if (context) {
+        wglMakeCurrent(deviceContext, context);
+        if (atlas) glDeleteTextures(1, &atlas);
+        if (uiAtlas) glDeleteTextures(1, &uiAtlas);
+        wglMakeCurrent(nullptr, nullptr);
+        wglDeleteContext(context);
+    }
+#endif
+    if (deviceContext && window) ReleaseDC(window, deviceContext);
+    if (window) DestroyWindow(window);
+#else
+#if EDITOR_ENABLE_OPENGL
+    if (display && context) {
+        glXMakeCurrent(display, None, nullptr);
+        if (atlas) glDeleteTextures(1, &atlas);
+        if (uiAtlas) glDeleteTextures(1, &uiAtlas);
+        glXDestroyContext(display, context);
+    }
+#endif
+    if (image) {
+        if (imageUsesShm && display) {
+            XShmDetach(display, &shmInfo);
+            XSync(display, False);
+            image->data = nullptr;
+            XDestroyImage(image);
+            if (shmInfo.shmaddr && shmInfo.shmaddr != reinterpret_cast<char*>(-1)) shmdt(shmInfo.shmaddr);
+        } else {
+            if (image->data) std::free(image->data);
+            image->data = nullptr;
+            XDestroyImage(image);
+        }
+    }
+    if (gc) XFreeGC(display, gc);
+    if (display && window) XDestroyWindow(display, window);
+    if (display && colormap) XFreeColormap(display, colormap);
+    if (display) XCloseDisplay(display);
+#endif
+}
+
+bool Editor::initializeWindow() {
+    auto initStart = Clock::now();
+    if (!initializeNativeWindow()) return false;
+    windowInitDuration = elapsed(initStart);
+    windowShownAt = Clock::now();
+    return true;
+}
+
+int Editor::runBenchmark(int frames, const char* screenshotPath) {
+    if (frames < 1) frames = 1;
+    if (!initializeWindow()) return 1;
+    benchmarkTimings = x11Only;
+
+#ifdef _WIN32
+    captureGlFrame = screenshotPath && !x11Only;
+#endif
+    auto firstFrameStart = Clock::now();
+    if (!renderIfDirty()) return 1;
+    double firstFrameDuration = elapsed(firstFrameStart);
+    double startupDuration = elapsed(start);
+    if (screenshotPath && !saveScreenshot(screenshotPath)) return 1;
+
+    std::vector<double> frameTimes;
+    std::vector<double> softwareDrawTimes, softwarePresentTimes, pixelConversionTimes, x11UploadTimes;
+    frameTimes.reserve(size_t(frames));
+    if (x11Only) {
+        softwareDrawTimes.reserve(size_t(frames));
+        softwarePresentTimes.reserve(size_t(frames));
+        pixelConversionTimes.reserve(size_t(frames));
+        x11UploadTimes.reserve(size_t(frames));
+    }
+    for (int frame = 0; frame < frames; ++frame) {
+        dirty = true;
+        auto frameStart = Clock::now();
+        if (!renderIfDirty()) return 1;
+        frameTimes.push_back(elapsed(frameStart));
+        if (x11Only) {
+            softwareDrawTimes.push_back(lastSoftwareDrawMs);
+            softwarePresentTimes.push_back(lastSoftwarePresentMs);
+            pixelConversionTimes.push_back(lastPixelConversionMs);
+            x11UploadTimes.push_back(lastX11UploadMs);
+        }
+    }
+    std::sort(frameTimes.begin(), frameTimes.end());
+    double mean = std::accumulate(frameTimes.begin(), frameTimes.end(), 0.0) / frameTimes.size();
+    double median = frameTimes[(frameTimes.size() - 1) / 2];
+    size_t p95Index = (frameTimes.size() * 95 + 99) / 100 - 1;
+#ifdef _WIN32
+    constexpr const char* softwareBackendName = "software";
+#else
+    constexpr const char* softwareBackendName = "x11";
+#endif
+        printf("EDITOR_BENCH backend=%s size=%dx%d window_init_ms=%.3f renderer_init_ms=%.3f startup_ms=%.3f "
+            "first_frame_ms=%.3f steady_mean_ms=%.3f steady_median_ms=%.3f steady_p95_ms=%.3f frames=%zu screenshot=%s\n",
+            x11Only ? softwareBackendName : "gl", width, height, windowInitDuration, rendererInitDuration, startupDuration,
+           firstFrameDuration, mean, median, frameTimes[p95Index], frameTimes.size(),
+           screenshotPath ? screenshotPath : "none");
+    if (x11Only) {
+        double softwareDrawMean = std::accumulate(softwareDrawTimes.begin(), softwareDrawTimes.end(), 0.0) / softwareDrawTimes.size();
+        double softwarePresentMean = std::accumulate(softwarePresentTimes.begin(), softwarePresentTimes.end(), 0.0) / softwarePresentTimes.size();
+        double x11UploadMean = std::accumulate(x11UploadTimes.begin(), x11UploadTimes.end(), 0.0) / x11UploadTimes.size();
+    #ifdef _WIN32
+        printf("SOFTWARE_STAGES software_draw_mean_ms=%.3f software_present_mean_ms=%.3f measured_total_mean_ms=%.3f frames=%zu\n",
+               softwareDrawMean, softwarePresentMean, mean, frameTimes.size());
+        printf("GDI_PRESENT upload_mean_ms=%.3f direct_framebuffer=%s frames=%zu\n",
+               x11UploadMean, lastDirectPixelPath ? "yes" : "no", frameTimes.size());
+    #else
+        double pixelConversionMean = std::accumulate(pixelConversionTimes.begin(), pixelConversionTimes.end(), 0.0) / pixelConversionTimes.size();
+        printf("X11_STAGES software_draw_mean_ms=%.3f software_present_mean_ms=%.3f measured_total_mean_ms=%.3f frames=%zu\n",
+               softwareDrawMean, softwarePresentMean, mean, frameTimes.size());
+         printf("X11_PRESENT pixel_conversion_mean_ms=%.3f x11_upload_mean_ms=%.3f direct_framebuffer=%s frames=%zu\n",
+             pixelConversionMean, x11UploadMean, lastDirectPixelPath ? "yes" : "no", frameTimes.size());
+    #endif
+        std::vector<double> caretLineTimes;
+        caretLineTimes.reserve(size_t(frames));
+        for (int frame = 0; frame < frames; ++frame) {
+            caretVisible = !caretVisible;
+            auto partialStart = Clock::now();
+            if (!redrawSoftwareLine(cursorLine)) break;
+            caretLineTimes.push_back(elapsed(partialStart));
+        }
+        if (!caretLineTimes.empty()) {
+            double caretLineMean = std::accumulate(caretLineTimes.begin(), caretLineTimes.end(), 0.0) / caretLineTimes.size();
+        #ifdef _WIN32
+                 printf("SOFTWARE_PARTIAL caret_line_mean_ms=%.3f region=%dx%d frames=%zu\n",
+                     caretLineMean, std::max(1, width - scrollbarWidthPx()), lineHeight, caretLineTimes.size());
+        #else
+                 printf("X11_PARTIAL caret_line_mean_ms=%.3f region=%dx%d frames=%zu\n",
+                   caretLineMean, std::max(1, width - scrollbarWidthPx()), lineHeight, caretLineTimes.size());
+        #endif
+        }
+    }
+    return 0;
+}
+
+bool Editor::saveScreenshot(const char* path) {
+#ifdef _WIN32
+    std::vector<unsigned char> pixels(size_t(width) * height * 3);
+    if (x11Only) {
+        if (!ensureSoftwareImage()) return false;
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                unsigned int pixel = softwarePixels[size_t(y) * width + x];
+                size_t offset = (size_t(y) * width + x) * 3;
+                pixels[offset] = static_cast<unsigned char>((pixel >> 16) & 0xffu);
+                pixels[offset + 1] = static_cast<unsigned char>((pixel >> 8) & 0xffu);
+                pixels[offset + 2] = static_cast<unsigned char>(pixel & 0xffu);
+            }
+        }
+    } else {
+#if EDITOR_ENABLE_OPENGL
+        if (glScreenshotPixels.size() == pixels.size()) {
+            pixels = glScreenshotPixels;
+        } else {
+            if (!context || !wglMakeCurrent(deviceContext, context)) return false;
+            glReadBuffer(GL_FRONT);
+            glPixelStorei(GL_PACK_ALIGNMENT, 1);
+            glReadPixels(0, 0, width, height, GL_RGB, GL_UNSIGNED_BYTE, pixels.data());
+            std::vector<unsigned char> row(size_t(width) * 3);
+            for (int y = 0; y < height / 2; ++y) {
+                unsigned char* top = pixels.data() + size_t(y) * width * 3;
+                unsigned char* bottom = pixels.data() + size_t(height - 1 - y) * width * 3;
+                std::memcpy(row.data(), top, row.size());
+                std::memcpy(top, bottom, row.size());
+                std::memcpy(bottom, row.data(), row.size());
+            }
+        }
+#else
+        return false;
+#endif
+    }
+    FILE* output = std::fopen(path, "wb");
+    if (!output) {
+        std::perror("screenshot");
+        return false;
+    }
+    std::fprintf(output, "P6\n%d %d\n255\n", width, height);
+    bool saved = std::fwrite(pixels.data(), pixels.size(), 1, output) == 1;
+    return std::fclose(output) == 0 && saved;
+#else
+    XSync(display, False);
+    XImage* capture = XGetImage(display, window, 0, 0, unsigned(width), unsigned(height), AllPlanes, ZPixmap);
+    if (!capture) {
+        std::fprintf(stderr, "Could not capture editor window\n");
+        return false;
+    }
+    FILE* output = std::fopen(path, "wb");
+    if (!output) {
+        std::perror("screenshot");
+        XDestroyImage(capture);
+        return false;
+    }
+    std::fprintf(output, "P6\n%d %d\n255\n", width, height);
+    auto channel = [](unsigned long pixel, unsigned long mask) {
+        if (!mask) return static_cast<unsigned char>(0);
+        unsigned int shift = 0;
+        while (((mask >> shift) & 1ul) == 0) ++shift;
+        unsigned long maxValue = mask >> shift;
+        return static_cast<unsigned char>(((pixel & mask) >> shift) * 255ul / maxValue);
+    };
+    unsigned char rgb[3];
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            unsigned long pixel = XGetPixel(capture, x, y);
+            rgb[0] = channel(pixel, capture->red_mask);
+            rgb[1] = channel(pixel, capture->green_mask);
+            rgb[2] = channel(pixel, capture->blue_mask);
+            if (std::fwrite(rgb, sizeof(rgb), 1, output) != 1) {
+                std::fclose(output);
+                XDestroyImage(capture);
+                std::fprintf(stderr, "Could not write screenshot\n");
+                return false;
+            }
+        }
+    }
+    bool saved = std::fclose(output) == 0;
+    XDestroyImage(capture);
+    return saved;
+#endif
+}
+
+int Editor::run() {
+#ifdef _WIN32
+    bool open = true;
+    nextBlink = Clock::now() + milliseconds(500);
+    while (open) {
+        MSG message{};
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            if (message.message == WM_QUIT) {
+                open = false;
+                break;
+            }
+            partialRedrawLine = -1;
+            switch (message.message) {
+                case WM_SIZE:
+                    width = std::max(1, int(LOWORD(message.lParam)));
+                    height = std::max(1, int(HIWORD(message.lParam)));
+                    horizontalScroll = std::min(horizontalScroll, maxHorizontalScroll());
+                    dirty = true;
+                    break;
+                case WM_PAINT: {
+                    PAINTSTRUCT paint{};
+                    BeginPaint(window, &paint);
+                    EndPaint(window, &paint);
+                    dirty = true;
+                    break;
+                }
+                case WM_MOUSEMOVE:
+                    handlePointerMove(int(short(LOWORD(message.lParam))), int(short(HIWORD(message.lParam))));
+                    break;
+                case WM_LBUTTONDOWN:
+                    SetCapture(window);
+                    SetFocus(window);
+                    handleButtonPress({int(short(LOWORD(message.lParam))), int(short(HIWORD(message.lParam))), 1,
+                                       (GetKeyState(VK_CONTROL) & 0x8000) != 0,
+                                       (GetKeyState(VK_SHIFT) & 0x8000) != 0});
+                    break;
+                case WM_LBUTTONUP:
+                    ReleaseCapture();
+                    if (draggingScrollbar || draggingHorizontalScrollbar || draggingSelection) dirty = true;
+                    draggingScrollbar = false;
+                    draggingHorizontalScrollbar = false;
+                    draggingSelection = false;
+                    break;
+                case WM_MOUSEWHEEL: {
+                    POINT point{int(short(LOWORD(message.lParam))), int(short(HIWORD(message.lParam)))};
+                    ScreenToClient(window, &point);
+                    int button = GET_WHEEL_DELTA_WPARAM(message.wParam) > 0 ? 4 : 5;
+                    handleButtonPress({point.x, point.y, button,
+                                       (GET_KEYSTATE_WPARAM(message.wParam) & MK_CONTROL) != 0,
+                                       (GET_KEYSTATE_WPARAM(message.wParam) & MK_SHIFT) != 0});
+                    break;
+                }
+                case WM_KEYDOWN: {
+                    EditorKeyEvent event{};
+                    unsigned int key = unsigned(message.wParam);
+                    if (key >= 'a' && key <= 'z') key -= 'a' - 'A';
+                    event.key = editorKeyFromNative(key);
+                    event.control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+                    event.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                    event.alt = (GetKeyState(VK_MENU) & 0x8000) != 0;
+                    bool specialKey = event.key == EditorKey::Backspace || event.key == EditorKey::Tab ||
+                                      event.key == EditorKey::Enter || event.key == EditorKey::Escape ||
+                                      event.key == EditorKey::Home || event.key == EditorKey::Left ||
+                                      event.key == EditorKey::Up || event.key == EditorKey::Right ||
+                                      event.key == EditorKey::Down || event.key == EditorKey::End ||
+                                      event.key == EditorKey::Delete;
+                    if (event.key != EditorKey::Unknown && (event.control || event.alt || specialKey))
+                        open = handleKey(event);
+                    TranslateMessage(&message);
+                    break;
+                }
+                case WM_CHAR: {
+                    if (message.wParam >= 32 && message.wParam < 127 &&
+                        (GetKeyState(VK_CONTROL) & 0x8000) == 0) {
+                        EditorKeyEvent event{};
+                        event.text.push_back(char(message.wParam));
+                        event.shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
+                        open = handleKey(event);
+                    }
+                    break;
+                }
+                default:
+                    TranslateMessage(&message);
+                    DispatchMessageW(&message);
+                    break;
+            }
+            if (!open || !running) {
+                open = false;
+                break;
+            }
+        }
+        if (!open) break;
+        auto remaining = nextBlink - Clock::now();
+        if (remaining <= Clock::duration::zero()) {
+            nextBlink = Clock::now() + milliseconds(500);
+            bool toggle = blinkEnabled && mode == Mode::Normal;
+            if (toggle) caretVisible = !caretVisible;
+            if (dirty) { if (!renderIfDirty()) return 1; }
+            else if (toggle) drawCaretLine();
+            remaining = nextBlink - Clock::now();
+        }
+        if (dirty && !renderIfDirty()) return 1;
+        DWORD waitMs = DWORD(std::max<long long>(0, duration_cast<milliseconds>(remaining).count()));
+        MsgWaitForMultipleObjectsEx(0, nullptr, waitMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+    }
+    return 0;
+#else
+    bool open = true;
+    auto updatePointerArea = [&](int x, int y) {
+        bool overEditor = x >= 0 && x < width && y >= menuBarHeight() && y < height - statusBarHeight();
+        if (pointerOverEditorArea != overEditor) {
+            pointerOverEditorArea = overEditor;
+            dirty = true;
+        }
+    };
+    nextBlink = Clock::now() + milliseconds(500);
+    while (open) {
+        auto remaining = nextBlink - Clock::now();
+        if (remaining <= Clock::duration::zero()) {
+            nextBlink = Clock::now() + milliseconds(500);
+            bool toggle = blinkEnabled && mode == Mode::Normal;
+            if (toggle) caretVisible = !caretVisible;
+            if (dirty) { if (!renderIfDirty()) return 1; }
+            else if (toggle) drawCaretLine();
+            remaining = nextBlink - Clock::now();
+        }
+        // Events already buffered by Xlib are invisible to select(), so check the queue first.
+        if (!XPending(display)) {
+            auto remainingUs = std::max<long long>(0, duration_cast<microseconds>(remaining).count());
+            timeval timeout{long(remainingUs / 1000000), long(remainingUs % 1000000)};
+            fd_set input;
+            FD_ZERO(&input);
+            int xfd = ConnectionNumber(display);
+            FD_SET(xfd, &input);
+            int ready = select(xfd + 1, &input, nullptr, nullptr, &timeout);
+            if (ready <= 0) continue;
+            if (!XPending(display)) continue;
+        }
+        XEvent event;
+        XNextEvent(display, &event);
+        if (event.type == MotionNotify) {
+            XEvent latest;
+            while (XCheckTypedWindowEvent(display, window, MotionNotify, &latest)) event = latest;
+            updatePointerArea(event.xmotion.x, event.xmotion.y);
+        }
+        partialRedrawLine = -1;
+        switch (event.type) {
+            case Expose:
+                if (event.xexpose.count == 0) dirty = true;
+                break;
+            case ConfigureNotify:
+                width = std::max(1, event.xconfigure.width);
+                height = std::max(1, event.xconfigure.height);
+                horizontalScroll = std::min(horizontalScroll, maxHorizontalScroll());
+                dirty = true;
+                break;
+            case ButtonPress:
+                updatePointerArea(event.xbutton.x, event.xbutton.y);
+                handleButtonPress({event.xbutton.x, event.xbutton.y, int(event.xbutton.button),
+                                   (event.xbutton.state & ControlMask) != 0,
+                                   (event.xbutton.state & ShiftMask) != 0});
+                break;
+            case ButtonRelease:
+                if (event.xbutton.button == Button1) {
+                    if (draggingScrollbar || draggingHorizontalScrollbar || draggingSelection) dirty = true;
+                    draggingScrollbar = false;
+                    draggingHorizontalScrollbar = false;
+                    draggingSelection = false;
+                }
+                break;
+            case EnterNotify:
+                updatePointerArea(event.xcrossing.x, event.xcrossing.y);
+                break;
+            case LeaveNotify:
+                if (pointerOverEditorArea) {
+                    pointerOverEditorArea = false;
+                    dirty = true;
+                }
+                break;
+            case MotionNotify:
+                if (draggingHorizontalScrollbar) {
+                    int trackWidth = horizontalScrollbarTrackWidth();
+                    int thumbWidth = horizontalScrollbarThumbWidth();
+                    int travel = std::max(1, trackWidth - thumbWidth);
+                    int position = std::clamp(event.xmotion.x - horizontalScrollbarTrackLeft() -
+                                               horizontalScrollbarGrabOffset, 0, travel);
+                    horizontalScroll = maxHorizontalScroll()
+                        ? int(std::lround(double(position) / travel * maxHorizontalScroll())) : 0;
+                    dirty = true;
+                } else if (draggingScrollbar) {
+                    int top = menuBarHeight() + 4;
+                    int track = std::max(1, height - statusBarHeight() - top - scaleUi(8) - horizontalScrollbarHeight());
+                    int thumb = scrollbarThumbHeight(track);
+                    int travel = std::max(1, track - thumb);
+                    int position = std::clamp(event.xmotion.y - top - scrollbarGrabOffset, 0, travel);
+                    scroll = size_t(std::lround(double(position) / travel * maxScroll()));
+                    dirty = true;
+                } else if (draggingSelection) {
+                    placeCaret(event.xmotion.x, event.xmotion.y);
+                    updateSelection();
+                    dirty = true;
+                } else {
+                    int nextMenu = -1;
+                    if (event.xmotion.y < menuBarHeight()) {
+                        if (event.xmotion.x < scaleUi(76)) nextMenu = 0;
+                        else if (event.xmotion.x < scaleUi(160)) nextMenu = 1;
+                    }
+                    int nextItem = -1;
+                    if (menuOpen >= 0 && event.xmotion.y >= menuBarHeight()) {
+                        int menuX = scaleUi(menuOpen == 0 ? 8 : 72);
+                        int count = menuOpen == 0 ? 4 : 7;
+                        int row = (event.xmotion.y - menuBarHeight()) / menuItemHeightPx();
+                        if (event.xmotion.x >= menuX && event.xmotion.x < menuX + menuWidthPx() && row >= 0 && row < count)
+                            nextItem = row;
+                    }
+                    if (menuOpen >= 0 && nextMenu >= 0 && nextMenu != menuOpen) {
+                        menuOpen = nextMenu;
+                        nextItem = -1;
+                    }
+                    if (hoveredMenu != nextMenu || hoveredMenuItem != nextItem) {
+                        hoveredMenu = nextMenu;
+                        hoveredMenuItem = nextItem;
+                        dirty = true;
+                    }
+                }
+                break;
+            case KeyPress:
+            {
+                char text[16]{};
+                KeySym symbol = NoSymbol;
+                int textLength = XLookupString(&event.xkey, text, sizeof(text), &symbol, nullptr);
+                EditorKeyEvent keyEvent;
+                keyEvent.key = editorKeyFromNative(static_cast<unsigned long>(symbol));
+                keyEvent.control = (event.xkey.state & ControlMask) != 0;
+                keyEvent.shift = (event.xkey.state & ShiftMask) != 0;
+                keyEvent.alt = (event.xkey.state & Mod1Mask) != 0;
+                keyEvent.text.assign(text, size_t(std::max(0, textLength)));
+                open = handleKey(keyEvent);
+                break;
+            }
+            case ClientMessage:
+                if (Atom(event.xclient.data.l[0]) == wmDelete) open = false;
+                break;
+            case SelectionRequest:
+            case SelectionNotify:
+                handleSelectionEvent(event);
+                break;
+        }
+        if (!running) open = false;
+        // Render once per event batch so resizes use only the latest size.
+        if (open && !XPending(display) && !renderIfDirty()) return 1;
+    }
+    return 0;
+#endif
+}
+
+double Editor::elapsed(Clock::time_point from) {
+    return duration<double, std::milli>(Clock::now() - from).count();
+}
+
+int Editor::scaleUi(int value) const { return std::max(1, (value * uiZoomPercent + 50) / 100); }
+int Editor::textPaddingPx() const { return (textPadding * uiZoomPercent + 50) / 100; }
+int Editor::menuBarHeight() const { return scaleUi(kMenuBarHeight); }
+int Editor::statusBarHeight() const { return scaleUi(kStatusBarHeight); }
+int Editor::scrollbarWidthPx() const { return scaleUi(scrollbarWidth); }
+int Editor::menuItemHeightPx() const { return scaleUi(menuItemHeight); }
+int Editor::menuWidthPx() const { return scaleUi(menuWidth); }
+int Editor::visibleRows() const {
+    int reservedScrollbarHeight = maxHorizontalScroll() > 0 ? horizontalScrollbarHeight() : 0;
+    return std::max(1, (height - menuBarHeight() - statusBarHeight() - textPaddingPx() - scaleUi(6) - reservedScrollbarHeight) / lineHeight);
+}
+size_t Editor::maxScroll() const { return lines.size() > size_t(visibleRows()) ? lines.size() - size_t(visibleRows()) : 0; }
+int Editor::horizontalScrollbarHeight() const { return scrollbarWidthPx(); }
+int Editor::horizontalScrollbarTop() const { return height - statusBarHeight() - horizontalScrollbarHeight(); }
+int Editor::horizontalScrollbarTrackLeft() const { return textPaddingPx() * 2 + lineNumberGutterWidth(); }
+int Editor::horizontalScrollbarTrackWidth() const {
+    return std::max(1, width - scrollbarWidthPx() - textPaddingPx() * 3 - lineNumberGutterWidth());
+}
+int Editor::horizontalScrollbarThumbWidth() const {
+    int trackWidth = horizontalScrollbarTrackWidth();
+    int viewportWidth = std::max(1, width - scrollbarWidthPx() - textPaddingPx() * 3 - lineNumberGutterWidth());
+    int totalWidth = viewportWidth + maxHorizontalScroll();
+    if (totalWidth <= viewportWidth) return trackWidth;
+    return std::min(trackWidth, std::max(scaleUi(28), int(double(trackWidth) * viewportWidth / totalWidth)));
+}
+int Editor::horizontalScrollbarThumbLeft() const {
+    int travel = std::max(0, horizontalScrollbarTrackWidth() - horizontalScrollbarThumbWidth());
+    int range = maxHorizontalScroll();
+    return horizontalScrollbarTrackLeft() + (range ? int(double(horizontalScroll) / range * travel) : 0);
+}
+int Editor::lineNumberGutterWidth() const {
+    if (!lineNumbers) return 0;
+    size_t digits = std::to_string(std::max<size_t>(1, lines.size())).size();
+    int widestDigit = 0;
+    for (unsigned char digit = '0'; digit <= '9'; ++digit)
+        widestDigit = std::max(widestDigit, glyphs[digit].advance);
+    return textPaddingPx() * 3 + int(digits) * widestDigit;
+}
+int Editor::textPixelWidth(size_t line, size_t column) const {
+    int pixelWidth = 0;
+    const std::string& text = lines[line];
+    for (size_t index = 0; index < std::min(column, text.size()); ++index) {
+        unsigned char ch = static_cast<unsigned char>(text[index]);
+        pixelWidth += ch >= 32 && ch <= 126 ? glyphs[ch].advance : fontSize / 2;
+    }
+    return pixelWidth;
+}
+
+int Editor::maxHorizontalScroll() const {
+    if (horizontalExtentDirty) {
+        maxLinePixelWidthCache = 0;
+        for (size_t line = 0; line < lines.size(); ++line)
+            maxLinePixelWidthCache = std::max(maxLinePixelWidthCache, textPixelWidth(line, lines[line].size()));
+        horizontalExtentDirty = false;
+    }
+    int viewportWidth = std::max(1, width - scrollbarWidthPx() - textPaddingPx() * 3 - lineNumberGutterWidth());
+    return std::max(0, maxLinePixelWidthCache - viewportWidth);
+}
+
+void Editor::ensureCaretHorizontallyVisible() {
+    int viewportWidth = std::max(1, width - scrollbarWidthPx() - textPaddingPx() * 3 - lineNumberGutterWidth());
+    int caretX = textPixelWidth(cursorLine, cursorColumn);
+    if (caretX < horizontalScroll) horizontalScroll = caretX;
+    else if (caretX + caretWidth > horizontalScroll + viewportWidth)
+        horizontalScroll = caretX + caretWidth - viewportWidth;
+    horizontalScroll = std::clamp(horizontalScroll, 0, maxHorizontalScroll());
+}
+
+int Editor::scrollbarThumbHeight(int track) const {
+    if (lines.size() <= size_t(visibleRows())) return track;
+    return std::min(track, std::max(scaleUi(28), int(double(track) * visibleRows() / lines.size())));
+}
+
+void Editor::handleButtonPress(const EditorPointerEvent& event) {
+    if (mode != Mode::Normal) {
+        handleModalClick(event);
+        return;
+    }
+    if (event.button == 4 || event.button == 5) {
+        if (event.control) {
+            changeFontSize(fontSize + (event.button == 4 ? 2 : -2));
+        } else if (event.shift) {
+            int delta = std::max(1, fontSize * 3 / 2);
+            horizontalScroll = std::clamp(horizontalScroll + (event.button == 4 ? -delta : delta),
+                                           0, maxHorizontalScroll());
+            dirty = true;
+        } else {
+            size_t delta = 3;
+            scroll = event.button == 4 ? (scroll > delta ? scroll - delta : 0)
+                                             : std::min(maxScroll(), scroll + delta);
+            dirty = true;
+        }
+        return;
+    }
+    if (event.button != 1) return;
+
+    int barHeight = menuBarHeight();
+    if (event.y < barHeight) {
+        if (event.x < scaleUi(76)) menuOpen = menuOpen == 0 ? -1 : 0;
+        else if (event.x < scaleUi(160)) menuOpen = menuOpen == 1 ? -1 : 1;
+        else menuOpen = -1;
+        dirty = true;
+        return;
+    }
+    if (menuOpen >= 0) {
+        int menuX = scaleUi(menuOpen == 0 ? 8 : 72);
+        int row = (event.y - barHeight) / menuItemHeightPx();
+        if (event.x >= menuX && event.x < menuX + menuWidthPx() && row >= 0) {
+            if (menuOpen == 0) {
+                if (row == 0) openFile();
+                if (row == 1) saveFile();
+                if (row == 2) mode = Mode::Settings;
+                if (row == 3) running = false;
+            } else {
+                if (row == 0) changeFontSize(fontSize + 2);
+                if (row == 1) changeFontSize(fontSize - 2);
+                if (row == 2) changeFontSize(kDefaultFontSize);
+                if (row == 3) changeUiZoom(uiZoomPercent + 10);
+                if (row == 4) changeUiZoom(uiZoomPercent - 10);
+                if (row == 5) changeUiZoom(100);
+                if (row == 6) {
+                    lineNumbers = !lineNumbers;
+                    horizontalScroll = std::min(horizontalScroll, maxHorizontalScroll());
+                    ensureCaretHorizontallyVisible();
+                }
+            }
+        }
+        menuOpen = -1;
+        dirty = true;
+        return;
+    }
+
+    if (event.y >= height - statusBarHeight()) return;
+    int horizontalTop = horizontalScrollbarTop();
+    int horizontalTrackLeft = horizontalScrollbarTrackLeft();
+    int horizontalTrackWidth = horizontalScrollbarTrackWidth();
+    if (event.y >= horizontalTop && event.y < height - statusBarHeight()) {
+        if (maxHorizontalScroll() > 0 && event.x >= horizontalTrackLeft &&
+            event.x < horizontalTrackLeft + horizontalTrackWidth) {
+            int thumbWidth = horizontalScrollbarThumbWidth();
+            int thumbLeft = horizontalScrollbarThumbLeft();
+            int travel = std::max(1, horizontalTrackWidth - thumbWidth);
+            if (event.x >= thumbLeft && event.x < thumbLeft + thumbWidth) {
+                draggingHorizontalScrollbar = true;
+                horizontalScrollbarGrabOffset = event.x - thumbLeft;
+            } else {
+                int position = std::clamp(event.x - horizontalTrackLeft - thumbWidth / 2, 0, travel);
+                horizontalScroll = int(std::lround(double(position) / travel * maxHorizontalScroll()));
+            }
+            dirty = true;
+        }
+        return;
+    }
+    int trackX = width - scrollbarWidthPx();
+    int top = barHeight + 4;
+    int track = std::max(1, height - statusBarHeight() - top - scaleUi(8) - horizontalScrollbarHeight());
+    if (event.x >= trackX && event.y >= top && event.y < top + track) {
+        if (maxScroll() > 0) {
+            int thumb = scrollbarThumbHeight(track);
+            int travel = std::max(1, track - thumb);
+            int thumbTop = top + int(double(scroll) / maxScroll() * travel);
+            if (event.y >= thumbTop && event.y < thumbTop + thumb) {
+                draggingScrollbar = true;
+                scrollbarGrabOffset = event.y - thumbTop;
+            } else {
+                int position = std::clamp(event.y - top - thumb / 2, 0, travel);
+                scroll = size_t(std::lround(double(position) / travel * maxScroll()));
+            }
+            dirty = true;
+        }
+        return;
+    }
+    if (event.y >= barHeight) {
+        size_t oldLine = cursorLine, oldColumn = cursorColumn;
+        placeCaret(event.x, event.y);
+        if (!event.shift || !selectionActive) {
+            selectionAnchorLine = event.shift ? oldLine : cursorLine;
+            selectionAnchorColumn = event.shift ? oldColumn : cursorColumn;
+        }
+        updateSelection();
+        draggingSelection = true;
+        menuOpen = -1;
+        hoveredMenu = -1;
+        dirty = true;
+        return;
+    }
+    menuOpen = -1;
+    dirty = true;
+}
+
+void Editor::placeCaret(int x, int y) {
+    int textTop = menuBarHeight() + textPaddingPx();
+    int localRow = std::max(0, y - textTop) / lineHeight;
+    cursorLine = std::min(scroll + size_t(localRow), lines.size() - 1);
+    const std::string& line = lines[cursorLine];
+    float targetX = float(std::max(0, x - textPaddingPx() * 2 - lineNumberGutterWidth()) + horizontalScroll);
+    float advanceX = 0;
+    cursorColumn = 0;
+    while (cursorColumn < line.size()) {
+        unsigned char ch = static_cast<unsigned char>(line[cursorColumn]);
+        float advance = ch >= 32 && ch <= 126 ? float(glyphs[ch].advance) : float(fontSize) / 2.f;
+        if (targetX < advanceX + advance / 2.f) break;
+        advanceX += advance;
+        ++cursorColumn;
+    }
+    ensureCaretHorizontallyVisible();
+    caretVisible = true;
+    nextBlink = Clock::now() + milliseconds(500);
+}

@@ -1,0 +1,22 @@
+# CMake build trees and generated metadata
+/build*/
+/CMakeFiles/
+/CMakeCache.txt
+/cmake_install.cmake
+/compile_commands.json
+/Makefile
+/build.ninja
+/.ninja_*
+
+# Editor and language-server caches
+/.cache/
+/screenshots/
+
+# Compiled artifacts
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dll
+*.exe
