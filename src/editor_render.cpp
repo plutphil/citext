@@ -114,9 +114,11 @@ void Editor::draw() {
         drawLine(row, blockComment);
 
     drawScrollbar();
-    drawMenus();
     drawStatusBar();
     if (caretVisible && menuOpen < 0) drawCaret();
+    drawDockedPanels();
+    drawTabs();
+    drawMenus();
     drawModal();
     if (measureSoftwareFrame) {
         lastSoftwareDrawMs = elapsed(softwareDrawStart);
@@ -140,13 +142,18 @@ void Editor::draw() {
 
 void Editor::drawCaretLine() {
     if (mode != Mode::Normal || menuOpen >= 0 || cursorLine < scroll || cursorLine >= scroll + size_t(visibleRows())) return;
+    if (explorerVisible || terminalVisible) {
+        dirty = true;
+        renderIfDirty();
+        return;
+    }
 #if EDITOR_ENABLE_OPENGL && !defined(_WIN32)
     // Front-buffer drawing is unreliable under Windows DWM; fall through to a full redraw there.
     if (rendererBackend() == RendererBackend::OpenGL) {
     if (!glReady) return;
     bool blockComment = false;
     for (size_t row = 0; row < cursorLine; ++row) syntaxColors(lines[row], blockComment);
-    int top = menuBarHeight() + textPaddingPx() + int(cursorLine - scroll) * lineHeight;
+    int top = editorContentTop() + textPaddingPx() + int(cursorLine - scroll) * lineHeight;
 #ifdef _WIN32
     wglMakeCurrent(deviceContext, context);
 #else
@@ -178,10 +185,10 @@ void Editor::drawCaretLine() {
 
 void Editor::drawLine(size_t row, bool& blockComment) {
     if (row == cursorLine && highlightLine && menuOpen < 0)
-        drawRect(0.f, float(menuBarHeight() + textPaddingPx() + (row - scroll) * lineHeight),
-             float(width - scrollbarWidthPx()), float(lineHeight), 0.13f, 0.13f, 0.13f);
-    float baseline = float((row - scroll) * lineHeight + menuBarHeight() + ascent + textPaddingPx());
-    int rowTop = menuBarHeight() + textPaddingPx() + int(row - scroll) * lineHeight;
+        drawRect(float(editorContentLeft()), float(editorContentTop() + textPaddingPx() + (row - scroll) * lineHeight),
+               float(width - scrollbarWidthPx() - editorContentLeft()), float(lineHeight), 0.13f, 0.13f, 0.13f);
+    float baseline = float((row - scroll) * lineHeight + editorContentTop() + ascent + textPaddingPx());
+    int rowTop = editorContentTop() + textPaddingPx() + int(row - scroll) * lineHeight;
 #if EDITOR_ENABLE_OPENGL
     if (rendererBackend() == RendererBackend::OpenGL) {
         glEnable(GL_TEXTURE_2D);
@@ -189,7 +196,7 @@ void Editor::drawLine(size_t row, bool& blockComment) {
     }
 #endif
     std::vector<int> colors = syntaxColors(lines[row], blockComment);
-    float x = float(textPaddingPx() * 2 + lineNumberGutterWidth() - horizontalScroll);
+    float x = float(editorContentLeft() + textPaddingPx() * 2 + lineNumberGutterWidth() - horizontalScroll);
     size_t startLine = selectionAnchorLine, startColumn = selectionAnchorColumn;
     size_t endLine = cursorLine, endColumn = cursorColumn;
     if (startLine > endLine || (startLine == endLine && startColumn > endColumn)) {
@@ -251,8 +258,10 @@ void Editor::drawLine(size_t row, bool& blockComment) {
 #endif
     }
     if (lineNumbers) {
-        int gutterRight = textPaddingPx() * 2 + lineNumberGutterWidth();
-        drawRect(0.f, float(rowTop), float(gutterRight), float(lineHeight), 0.07f, 0.08f, 0.10f);
+        int gutterRight = editorContentLeft() + textPaddingPx() * 2 + lineNumberGutterWidth();
+        drawRect(float(editorContentLeft()), float(rowTop),
+             float(textPaddingPx() * 2 + lineNumberGutterWidth() + scaleUi(6)), float(lineHeight),
+             0.07f, 0.08f, 0.10f);
         std::string number = std::to_string(row + 1);
         int numberWidth = 0;
         for (unsigned char ch : number) numberWidth += glyphs[ch].advance;
@@ -284,9 +293,9 @@ void Editor::drawLine(size_t row, bool& blockComment) {
 
 void Editor::drawCaret() {
     if (cursorLine >= scroll && cursorLine < scroll + size_t(visibleRows())) {
-        float cursorX = float(textPaddingPx() * 2 + lineNumberGutterWidth() +
+        float cursorX = float(editorContentLeft() + textPaddingPx() * 2 + lineNumberGutterWidth() +
                       textPixelWidth(cursorLine, cursorColumn) - horizontalScroll);
-        float cursorY = float((cursorLine - scroll) * lineHeight + menuBarHeight() + textPaddingPx());
+        float cursorY = float((cursorLine - scroll) * lineHeight + editorContentTop() + textPaddingPx());
         if (rendererBackend() == RendererBackend::Software) fillSoftwareRect(int(cursorX), int(cursorY), caretWidth, lineHeight - 2, 1.f, 1.f, 1.f);
     #if EDITOR_ENABLE_OPENGL
         else {
@@ -412,8 +421,8 @@ void Editor::drawText(const std::string& text, float x, float baseline, float r,
 }
 
 void Editor::drawScrollbar() {
-    int top = menuBarHeight() + 4;
-    int track = std::max(1, height - statusBarHeight() - top - scaleUi(8) - horizontalScrollbarHeight());
+    int top = editorContentTop() + 4;
+    int track = std::max(1, editorContentBottom() - top - scaleUi(8) - horizontalScrollbarHeight());
     bool showBars = pointerOverEditorArea || draggingScrollbar || draggingHorizontalScrollbar;
     if (showBars && maxScroll() > 0) {
         int thumb = scrollbarThumbHeight(track);
@@ -473,10 +482,12 @@ void Editor::drawModal() {
         return w;
     };
     auto baselineIn = [&](int top, int h) { return float(top) + float(h - uiLineHeight) / 2.f + uiAscent; };
-    if (mode == Mode::Open) {
+    if (mode == Mode::Open || mode == Mode::OpenFolder) {
         int w = std::min(scaleUi(600), width - scaleUi(40)), px = (width - w) / 2, py = menuBarHeight() + scaleUi(40);
         drawRect(float(px), float(py), float(w), float(scaleUi(96)), 0.12f, 0.13f, 0.16f);
-        drawText("Open file (Enter to open, Esc to cancel)", float(px + scaleUi(12)), baselineIn(py + scaleUi(4), scaleUi(28)), fg[0], fg[1], fg[2]);
+        drawText(mode == Mode::Open ? "Open file (Enter to open, Esc to cancel)"
+                                    : "Open folder (Enter to open, Esc to cancel)",
+                 float(px + scaleUi(12)), baselineIn(py + scaleUi(4), scaleUi(28)), fg[0], fg[1], fg[2]);
         drawRect(float(px + scaleUi(12)), float(py + scaleUi(38)), float(w - scaleUi(24)), float(scaleUi(30)), 0.05f, 0.06f, 0.08f);
         std::string shown = promptText;
         drawText(shown, float(px + scaleUi(20)), baselineIn(py + scaleUi(38), scaleUi(30)), fg[0], fg[1], fg[2]);
@@ -740,16 +751,17 @@ void Editor::presentSoftware(int x, int y, int w, int h) {
 bool Editor::redrawSoftwareLine(size_t row) {
     if (!softwarePixels || row < scroll || row >= scroll + size_t(visibleRows()) || mode != Mode::Normal || menuOpen >= 0)
         return false;
-    int top = menuBarHeight() + textPaddingPx() + int(row - scroll) * lineHeight;
-    int contentWidth = std::max(1, width - scrollbarWidthPx());
-    fillSoftwareRect(0, top, contentWidth, lineHeight, 0.f, 0.f, 0.f);
+    int top = editorContentTop() + textPaddingPx() + int(row - scroll) * lineHeight;
+    int contentLeft = editorContentLeft();
+    int contentWidth = std::max(1, width - scrollbarWidthPx() - contentLeft);
+    fillSoftwareRect(contentLeft, top, contentWidth, lineHeight, 0.f, 0.f, 0.f);
     bool blockComment = false;
     for (size_t preceding = 0; preceding < row; ++preceding)
         syntaxColors(lines[preceding], blockComment);
     drawLine(row, blockComment);
     if (caretVisible && cursorLine == row) drawCaret();
     drawStatusBar();
-    presentSoftware(0, top, contentWidth, lineHeight);
+    presentSoftware(contentLeft, top, contentWidth, lineHeight);
     int statusTop = height - statusBarHeight();
     presentSoftware(0, statusTop, width, statusBarHeight());
     return true;
@@ -766,9 +778,9 @@ void Editor::drawMenus() {
     drawText("File", float(scaleUi(18)), baseline, 0.92f, 0.94f, 0.97f);
     drawText("View", float(scaleUi(84)), baseline, 0.92f, 0.94f, 0.97f);
     if (menuOpen < 0) return;
-    const char* fileItems[] = {"Open    Ctrl+O", "Save    Ctrl+S", "Settings", "Quit"};
-    const char* viewItems[] = {"Zoom in", "Zoom out", "Reset zoom", "UI zoom in", "UI zoom out", "Reset UI zoom", "Line numbers"};
-    int count = menuOpen == 0 ? 4 : 7;
+    const char* fileItems[] = {"Open    Ctrl+O", "Save    Ctrl+S", "Open Folder...", "Settings", "Quit"};
+    const char* viewItems[] = {"Zoom in", "Zoom out", "Reset zoom", "UI zoom in", "UI zoom out", "Reset UI zoom", "Line numbers", "File explorer", "Terminal"};
+    int count = menuOpen == 0 ? 5 : 9;
     int x = menuOpen == 0 ? fileX : viewX;
     int y = bar;
     drawRect(float(x), float(y), float(menuWidth), float(count * menuItemHeight), 0.12f, 0.13f, 0.16f);
@@ -778,14 +790,135 @@ void Editor::drawMenus() {
     for (int i = 0; i < count; ++i) {
         float itemBaseline = float(y + i * menuItemHeight) + float(menuItemHeight - uiLineHeight) / 2.f + uiAscent;
         if (menuOpen == 0) drawText(fileItems[i], float(x + scaleUi(10)), itemBaseline, 0.92f, 0.94f, 0.97f);
-        else if (i == 6) {
+        else if (i >= 6) {
             drawText(viewItems[i], float(x + scaleUi(10)), itemBaseline, 0.92f, 0.94f, 0.97f);
             int checkSize = scaleUi(16);
             int checkX = x + menuWidth - scaleUi(26);
             int checkY = y + i * menuItemHeight + (menuItemHeight - checkSize) / 2;
             drawRect(float(checkX), float(checkY), float(checkSize), float(checkSize), 0.05f, 0.06f, 0.08f);
-            if (lineNumbers)
+            if ((i == 6 && lineNumbers) || (i == 7 && explorerVisible) || (i == 8 && terminalVisible))
                 drawText("x", float(checkX + scaleUi(4)), itemBaseline, 0.92f, 0.94f, 0.97f);
         } else drawText(viewItems[i], float(x + scaleUi(10)), itemBaseline, 0.92f, 0.94f, 0.97f);
+    }
+}
+
+void Editor::drawDockedPanels() {
+    const float fg[3] = {0.88f, 0.91f, 0.94f};
+    if (explorerVisible) {
+        int panelWidth = explorerWidthPx();
+        int top = menuBarHeight();
+        int bottom = explorerContentBottom();
+        drawRect(0.f, float(top), float(panelWidth), float(bottom - top), 0.09f, 0.10f, 0.12f);
+        drawRect(float(panelWidth - scaleUi(2)), float(top), float(scaleUi(2)), float(bottom - top), 0.24f, 0.27f, 0.30f);
+        drawText("EXPLORER", float(scaleUi(10)), float(top + uiAscent + scaleUi(2)), fg[0], fg[1], fg[2]);
+        std::string location = workspaceRoot.filename().u8string();
+        if (location.empty()) location = workspaceRoot.u8string();
+        int maxPathChars = std::max(4, (panelWidth - scaleUi(26)) / std::max(1, uiGlyphs['W'].advance));
+        if (int(location.size()) > maxPathChars) location = "..." + location.substr(location.size() - size_t(maxPathChars - 3));
+        drawText(location, float(scaleUi(10)), float(top + scaleUi(30)), 0.56f, 0.62f, 0.69f);
+
+        int rowHeight = scaleUi(24);
+        int listTop = top + scaleUi(38);
+        int visible = int(explorerVisibleEntries()) + 1;
+        for (int row = 0; row < visible; ++row) {
+            int y = listTop + row * rowHeight;
+            size_t index = explorerScroll + size_t(row);
+            if (index >= explorerItems.size()) break;
+            const ExplorerItem& item = explorerItems[index];
+            std::string label;
+            if (item.directory) {
+                std::string key = item.path.lexically_normal().u8string();
+                label = expandedExplorerFolders.count(key) ? "[-] " : "[+] ";
+            } else label = "[F] ";
+            label += item.path.filename().u8string();
+            int indent = scaleUi(item.depth * 12);
+            size_t maxChars = size_t(std::max(4, (panelWidth - indent - scaleUi(26)) /
+                                                std::max(1, uiGlyphs['W'].advance)));
+            if (label.size() > maxChars) label = label.substr(0, maxChars - 3) + "...";
+            if (!filePath.empty() && item.path == std::filesystem::u8path(filePath))
+                drawRect(float(scaleUi(3)), float(y), float(panelWidth - scaleUi(12)), float(rowHeight),
+                         0.18f, 0.22f, 0.25f);
+            drawText(label, float(scaleUi(10) + indent), float(y + (rowHeight - uiLineHeight) / 2 + uiAscent),
+                     item.directory ? 0.59f : fg[0], item.directory ? 0.76f : fg[1], item.directory ? 0.66f : fg[2]);
+        }
+        if (maxExplorerScroll() > 0) {
+            int trackTop = listTop;
+            int trackHeight = std::max(1, bottom - trackTop);
+            int thumbHeight = std::max(scaleUi(24), int(double(trackHeight) * explorerVisibleEntries() /
+                                                          std::max<size_t>(1, explorerItems.size())));
+            int travel = std::max(0, trackHeight - thumbHeight);
+            int thumbTop = trackTop + int(double(explorerScroll) / maxExplorerScroll() * travel);
+            drawRect(float(panelWidth - scaleUi(8)), float(trackTop), float(scaleUi(6)), float(trackHeight), 0.07f, 0.08f, 0.10f);
+            drawRect(float(panelWidth - scaleUi(8)), float(thumbTop), float(scaleUi(6)), float(thumbHeight),
+                     draggingExplorerScrollbar ? 0.62f : 0.38f, 0.67f, 0.74f);
+        }
+    }
+
+    if (terminalVisible) {
+        int left = editorContentLeft();
+        int top = editorContentBottom();
+        int panelHeight = terminalHeightPx();
+        int panelWidth = std::max(1, width - left);
+        drawRect(float(left), float(top), float(panelWidth), float(panelHeight), 0.07f, 0.08f, 0.10f);
+        drawRect(float(left), float(top), float(panelWidth), float(scaleUi(2)), 0.24f, 0.27f, 0.30f);
+        drawText("TERMINAL", float(left + scaleUi(10)), float(top + uiAscent + scaleUi(8)), fg[0], fg[1], fg[2]);
+        int promptHeight = scaleUi(26);
+        int promptTop = top + panelHeight - promptHeight - scaleUi(6);
+        drawRect(float(left + scaleUi(8)), float(promptTop), float(panelWidth - scaleUi(16)), float(promptHeight),
+                 terminalFocused ? 0.11f : 0.09f, 0.11f, 0.13f);
+        drawText(">", float(left + scaleUi(14)), float(promptTop + (promptHeight - uiLineHeight) / 2 + uiAscent),
+                 0.42f, 0.79f, 0.65f);
+        std::string shownInput = terminalInput;
+        size_t maxInputChars = size_t(std::max(1, (panelWidth - scaleUi(48)) / std::max(1, uiGlyphs['W'].advance)));
+        if (shownInput.size() > maxInputChars) shownInput.erase(0, shownInput.size() - maxInputChars);
+        float inputX = float(left + scaleUi(30));
+        float inputBaseline = float(promptTop + (promptHeight - uiLineHeight) / 2 + uiAscent);
+        drawText(shownInput, inputX, inputBaseline, fg[0], fg[1], fg[2]);
+        if (terminalFocused)
+            drawRect(inputX + float(shownInput.size() * size_t(std::max(1, uiGlyphs['W'].advance))),
+                     float(promptTop + scaleUi(5)), float(scaleUi(1)), float(promptHeight - scaleUi(10)), 0.76f, 0.83f, 0.88f);
+
+        int outputTop = top + scaleUi(32);
+        int outputBottom = promptTop - scaleUi(3);
+        int rowHeight = std::max(1, uiLineHeight + scaleUi(3));
+        int visible = std::max(0, (outputBottom - outputTop) / rowHeight);
+        size_t end = terminalOutput.size() - std::min(terminalScroll, terminalOutput.size());
+        size_t first = end > size_t(visible) ? end - size_t(visible) : 0;
+        for (int row = 0; row < visible && first + size_t(row) < end; ++row) {
+            const std::string& line = terminalOutput[first + size_t(row)];
+            drawText(line, float(left + scaleUi(12)), float(outputTop + row * rowHeight + uiAscent),
+                     0.69f, 0.73f, 0.77f);
+        }
+    }
+}
+
+void Editor::drawTabs() {
+    int left = editorContentLeft();
+    int top = menuBarHeight();
+    int right = width;
+    int navWidth = tabNavigationWidth();
+    int tabAreaRight = std::max(left + scaleUi(1), right - navWidth);
+    size_t firstTab = std::min(tabScroll, tabs.empty() ? size_t(0) : tabs.size() - 1);
+    int tabWidth = tabWidthPx();
+    drawRect(float(left), float(top), float(width - left), float(tabBarHeight()), 0.08f, 0.09f, 0.11f);
+    int x = left;
+    for (size_t index = firstTab; index < tabs.size() && x + tabWidth <= tabAreaRight; ++index) {
+        bool active = index == activeTab;
+        drawRect(float(x), float(top + scaleUi(3)), float(tabWidth - scaleUi(2)), float(tabBarHeight() - scaleUi(3)),
+                 active ? 0.15f : 0.10f, active ? 0.17f : 0.11f, active ? 0.20f : 0.13f);
+        std::string label = tabs[index].filePath.empty()
+            ? "Untitled" : std::filesystem::u8path(tabs[index].filePath).filename().u8string();
+        size_t maxChars = size_t(std::max(4, (tabWidth - scaleUi(20)) / std::max(1, uiGlyphs['W'].advance)));
+        if (label.size() > maxChars) label = label.substr(0, maxChars - 3) + "...";
+        drawText(label, float(x + scaleUi(10)), float(top + (tabBarHeight() - uiLineHeight) / 2 + uiAscent),
+                 active ? 0.92f : 0.66f, active ? 0.94f : 0.70f, active ? 0.97f : 0.74f);
+        x += tabWidth;
+    }
+    if (navWidth > 0) {
+        drawRect(float(tabAreaRight), float(top), float(navWidth), float(tabBarHeight()), 0.08f, 0.09f, 0.11f);
+        drawText("<", float(tabAreaRight + scaleUi(2)), float(top + (tabBarHeight() - uiLineHeight) / 2 + uiAscent),
+                 0.70f, 0.74f, 0.78f);
+        drawText(">", float(tabAreaRight + scaleUi(19)), float(top + (tabBarHeight() - uiLineHeight) / 2 + uiAscent),
+                 0.70f, 0.74f, 0.78f);
     }
 }

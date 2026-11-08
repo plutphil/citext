@@ -27,7 +27,9 @@
 #endif
 
 #include <chrono>
+#include <filesystem>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #ifdef _WIN32
@@ -66,6 +68,18 @@ private:
     int scrollbarWidthPx() const;
     int menuItemHeightPx() const;
     int menuWidthPx() const;
+    int tabBarHeight() const;
+    int tabNavigationWidth() const;
+    int tabWidthPx() const;
+    size_t visibleTabCount() const;
+    int editorContentTop() const;
+    int editorContentLeft() const;
+    int editorContentBottom() const;
+    int explorerContentBottom() const;
+    int explorerWidthPx() const;
+    int terminalHeightPx() const;
+    size_t explorerVisibleEntries() const;
+    size_t maxExplorerScroll() const;
     int visibleRows() const;
     size_t maxScroll() const;
     int horizontalScrollbarHeight() const;
@@ -124,6 +138,17 @@ private:
     void drawScrollbar();
     void drawStatusBar();
     void drawMenus();
+    void drawDockedPanels();
+    void drawTabs();
+    void openFolder();
+    bool setWorkspaceFolder(const std::string& path);
+    void refreshExplorer();
+    void activateExplorerEntry(int row);
+    void captureActiveTab();
+    void restoreTab(size_t index);
+    bool openDocument(const std::string& path);
+    void adjustTabScroll();
+    void runTerminalCommand();
 
     bool handleKey(const EditorKeyEvent& event);
     void changeFontSize(int requested);
@@ -138,6 +163,21 @@ private:
     void drawModal();
     void loadPreferences(bool backendExplicit, bool restoreLastFile);
     void savePreferences() const;
+
+    struct DocumentTab {
+        std::string filePath;
+        std::vector<std::string> lines;
+        size_t cursorLine = 0, cursorColumn = 0, scroll = 0;
+        size_t selectionAnchorLine = 0, selectionAnchorColumn = 0;
+        int horizontalScroll = 0;
+        bool selectionActive = false;
+    };
+
+    struct ExplorerItem {
+        std::filesystem::path path;
+        int depth = 0;
+        bool directory = false;
+    };
 
 #ifdef _WIN32
     HWND window = nullptr;
@@ -178,6 +218,13 @@ private:
     std::string filePath;
     std::string clipboardText;
     std::string title = "Lazy Text Editor";
+    std::vector<DocumentTab> tabs;
+    size_t activeTab = 0, tabScroll = 0;
+    std::filesystem::path workspaceRoot;
+    std::vector<ExplorerItem> explorerItems;
+    std::unordered_set<std::string> expandedExplorerFolders;
+    std::vector<std::string> terminalOutput;
+    std::string terminalInput;
     Clock::time_point start{}, windowShownAt{}, nextBlink{};
     double windowInitDuration = 0, rendererInitDuration = 0;
     double lastFrameMs = 0;
@@ -189,7 +236,7 @@ private:
     static constexpr int kMenuBarHeight = 30;
     static constexpr int kStatusBarHeight = 20;
     static constexpr int menuItemHeight = 32;
-    static constexpr int menuWidth = 180;
+    static constexpr int menuWidth = 220;
     int fontSize = kDefaultFontSize, uiFontSize = kUiFontSize, uiZoomPercent = 100;
     int caretWidth = 4, scrollbarWidth = 20, textPadding = 0;
     int ascent = 0, lineHeight = 26, uiAscent = 0, uiLineHeight = 16;
@@ -200,8 +247,13 @@ private:
     size_t selectionAnchorLine = 0, selectionAnchorColumn = 0;
     int menuOpen = -1, hoveredMenu = -1, hoveredMenuItem = -1;
     int scrollbarGrabOffset = 0, horizontalScrollbarGrabOffset = 0;
+    size_t explorerScroll = 0, terminalScroll = 0;
+    int explorerWidth = kExplorerWidth, terminalHeight = kTerminalHeight;
+    int explorerScrollbarGrabOffset = 0;
     bool running = true, pointerOverEditorArea = false;
+    bool explorerVisible = true, terminalVisible = true, terminalFocused = false;
     bool draggingScrollbar = false, draggingHorizontalScrollbar = false, draggingSelection = false;
+    bool draggingExplorerSplitter = false, draggingTerminalSplitter = false, draggingExplorerScrollbar = false;
     bool selectionActive = false, awaitingClipboard = false, clipboardFallback = false;
     bool dirty = true, glReady = false, softwareReady = false, x11Only = false, benchmarkTimings = false;
     bool fullscreen = false;
@@ -212,9 +264,10 @@ private:
 #endif
     int partialRedrawLine = -1;
     bool firstPaintLogged = false, caretVisible = true;
-    enum class Mode { Normal, Open, Settings } mode = Mode::Normal;
+    enum class Mode { Normal, Open, Settings, OpenFolder } mode = Mode::Normal;
     std::string promptText, promptError;
     int settingsRow = 0, tabWidth = 4;
     bool blinkEnabled = true, highlightLine = true, lineNumbers = false, preferredSoftware = false;
     static constexpr int kPanelWidth = 400, kPanelHeight = 500, kSettingsRowHeight = 36, kSettingsRows = 12;
+    static constexpr int kExplorerWidth = 220, kTerminalHeight = 180, kTabBarHeight = 32;
 };

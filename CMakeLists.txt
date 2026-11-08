@@ -64,7 +64,7 @@ if(WIN32)
     src/editor_input_win32.cpp)
   target_link_libraries(editor_platform PRIVATE user32 gdi32 comdlg32)
   target_link_libraries(editor_renderer PRIVATE Freetype::Freetype)
-  target_link_libraries(editor_runtime PRIVATE Freetype::Freetype user32 gdi32 comdlg32)
+  target_link_libraries(editor_runtime PRIVATE Freetype::Freetype user32 gdi32 comdlg32 shell32 ole32)
 else()
   add_library(editor_platform STATIC
     src/editor_window_x11.cpp

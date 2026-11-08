@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -101,10 +102,27 @@ struct EditorTestAccess {
     static void stopCaretBlink(Editor& editor) { editor.blinkEnabled = false; }
 
     static int replay(const char* inputPath, const std::filesystem::path& outputDirectory) {
+        const char* previousConfig = std::getenv(
+    #ifdef _WIN32
+            "APPDATA"
+    #else
+            "XDG_CONFIG_HOME"
+    #endif
+        );
+        bool hadConfig = previousConfig != nullptr;
+        std::string savedConfig = hadConfig ? previousConfig : "";
+        std::string testConfig = (outputDirectory / "preferences").string();
+    #ifdef _WIN32
+        _putenv_s("APPDATA", testConfig.c_str());
+    #else
+        setenv("XDG_CONFIG_HOME", testConfig.c_str(), 1);
+    #endif
         Editor editor(inputPath, true, false);
         require(editor.initializeWindow(), "test editor window should initialize");
         stopCaretBlink(editor);
+        editor.lineNumbers = false;
         editor.lines.emplace_back(240, 'W');
+        require(editor.explorerVisible && editor.terminalVisible, "explorer and terminal should be visible initially");
         require(horizontalScroll(editor) == 0, "horizontal scroll should start at zero");
         capture(editor, outputDirectory, "00-initial");
 
@@ -122,23 +140,109 @@ struct EditorTestAccess {
         require(menuClosed(editor), "selecting a menu item should close the menu");
         capture(editor, outputDirectory, "03-line-numbers");
 
+        click(editor, 82, 14);
+        click(editor, 82, menuBarHeight(editor) + 7 * menuItemHeight(editor) + 8);
+        require(!editor.explorerVisible, "View menu should hide the file explorer");
+        capture(editor, outputDirectory, "04-explorer-hidden");
+        click(editor, 82, 14);
+        click(editor, 82, menuBarHeight(editor) + 8 * menuItemHeight(editor) + 8);
+        require(!editor.terminalVisible, "View menu should hide the terminal");
+        capture(editor, outputDirectory, "05-terminal-hidden");
+        click(editor, 82, 14);
+        click(editor, 82, menuBarHeight(editor) + 7 * menuItemHeight(editor) + 8);
+        click(editor, 82, 14);
+        click(editor, 82, menuBarHeight(editor) + 8 * menuItemHeight(editor) + 8);
+        require(editor.explorerVisible && editor.terminalVisible, "View menu should restore both panes");
+
+        int oldExplorerWidth = editor.explorerWidthPx();
+        int explorerSplitY = editor.editorContentTop() + 12;
+        editor.handleButtonPress({oldExplorerWidth, explorerSplitY, 1, false, false});
+        editor.handlePointerMove(oldExplorerWidth + 32, explorerSplitY);
+        editor.cancelPointerDrag();
+        require(editor.explorerWidthPx() > oldExplorerWidth, "explorer split line should resize the sidebar");
+
+        int oldTerminalHeight = editor.terminalHeightPx();
+        int terminalSplitY = editor.editorContentBottom();
+        editor.handleButtonPress({editor.editorContentLeft() + 80, terminalSplitY, 1, false, false});
+        editor.handlePointerMove(editor.editorContentLeft() + 80, terminalSplitY - 24);
+        editor.cancelPointerDrag();
+        require(editor.terminalHeightPx() > oldTerminalHeight, "terminal split line should resize the terminal");
+
+        click(editor, width(editor) / 2, EditorTestAccess::height(editor) - 30 - 90);
+        EditorTestAccess::sendText(editor, "echo terminal-test\n");
+        bool terminalOutputFound = false;
+        for (const std::string& line : editor.terminalOutput)
+            if (line.find("terminal-test") != std::string::npos) terminalOutputFound = true;
+        require(terminalOutputFound, "terminal should execute a command and capture its output");
+
         movePointer(editor, width(editor) / 2, height(editor) / 2);
         wheel(editor, 5, false);
         require(verticalScroll(editor) > 0, "wheel input should scroll down");
-        capture(editor, outputDirectory, "04-vertical-scroll");
+        capture(editor, outputDirectory, "06-vertical-scroll");
 
         int scrollBeforeUp = verticalScroll(editor);
         for (int step = 0; step < 4; ++step) wheel(editor, 5, false);
         wheel(editor, 4, false);
         require(verticalScroll(editor) < scrollBeforeUp + 12 && verticalScroll(editor) > scrollBeforeUp,
             "scroll-up input should reduce the accumulated downward scroll");
-        capture(editor, outputDirectory, "05-vertical-scroll-up");
+        capture(editor, outputDirectory, "07-vertical-scroll-up");
         require(blinkKeepsCurrentScroll(editor), "caret blink after scrolling should preserve scroll state without a full redraw");
-        capture(editor, outputDirectory, "06-caret-blink-after-scroll");
+        capture(editor, outputDirectory, "08-caret-blink-after-scroll");
 
         wheel(editor, 5, true);
         require(horizontalScroll(editor) > 0, "Shift+wheel should scroll horizontally");
-        capture(editor, outputDirectory, "07-horizontal-scroll");
+        capture(editor, outputDirectory, "09-horizontal-scroll");
+
+        editor.lines.assign(10000, "x");
+        editor.lineNumbers = true;
+        editor.scroll = 0;
+        editor.horizontalExtentDirty = true;
+        int topGutterWidth = editor.lineNumberGutterWidth();
+        editor.scroll = editor.lines.size() - size_t(editor.visibleRows());
+        int bottomGutterWidth = editor.lineNumberGutterWidth();
+        require(bottomGutterWidth > topGutterWidth,
+            "line-number gutter should size itself from the visible line numbers");
+
+        const auto tabDirectory = outputDirectory / "tabs";
+        std::filesystem::create_directories(tabDirectory);
+        const auto firstDocument = tabDirectory / "first.txt";
+        const auto secondDocument = tabDirectory / "second.txt";
+        { std::ofstream output(firstDocument); output << "alpha\n"; }
+        { std::ofstream output(secondDocument); output << "beta\n"; }
+        require(editor.openDocument(firstDocument.string()), "first test document should open as a tab");
+        EditorTestAccess::sendText(editor, "!");
+        require(editor.openDocument(secondDocument.string()), "second test document should open as a tab");
+        EditorTestAccess::sendText(editor, "?");
+        int tabArea = width(editor) - editor.editorContentLeft() - editor.scaleUi(36);
+        int tabWidth = std::max(editor.scaleUi(80), std::min(editor.scaleUi(180), tabArea / 3));
+        click(editor, editor.editorContentLeft() + tabWidth + 5, editor.menuBarHeight() + 10);
+        require(editor.activeTab == 1 && editor.lines[0] == "!alpha", "switching tabs should preserve the first document edit");
+        click(editor, editor.editorContentLeft() + tabWidth * 2 + 5, editor.menuBarHeight() + 10);
+        require(editor.activeTab == 2 && editor.lines[0] == "?beta", "switching tabs should preserve the second document edit");
+
+        const auto workspaceDirectory = outputDirectory / "many-files";
+        std::filesystem::create_directories(workspaceDirectory / "nested-folder");
+        { std::ofstream output(workspaceDirectory / "nested-folder" / "nested.txt"); output << "nested\n"; }
+        for (int index = 0; index < 40; ++index)
+            std::ofstream(workspaceDirectory / ("item-" + std::to_string(index) + ".txt"));
+        require(editor.setWorkspaceFolder(workspaceDirectory.string()), "workspace folder should open successfully");
+        require(editor.maxExplorerScroll() > 0, "large explorer directories should expose a scroll range");
+        require(!editor.explorerItems.empty() && editor.explorerItems[0].directory,
+                "workspace directories should sort ahead of files");
+        editor.activateExplorerEntry(0);
+        bool nestedVisible = false;
+        for (const auto& item : editor.explorerItems)
+            if (item.path.filename() == "nested.txt" && item.depth == 1) nestedVisible = true;
+        require(nestedVisible, "clicking a folder should expand it inline");
+        size_t explorerScrollBefore = editor.explorerScroll;
+        editor.handleButtonPress({10, editor.menuBarHeight() + 60, 5, false, false});
+        require(editor.explorerScroll > explorerScrollBefore, "mouse wheel should scroll the explorer list");
+    #ifdef _WIN32
+        _putenv_s("APPDATA", hadConfig ? savedConfig.c_str() : "");
+    #else
+        if (hadConfig) setenv("XDG_CONFIG_HOME", savedConfig.c_str(), 1);
+        else unsetenv("XDG_CONFIG_HOME");
+    #endif
         return 0;
     }
 
@@ -174,6 +278,6 @@ int main(int argc, char** argv) {
     std::filesystem::create_directories(outputDirectory);
     EditorTestAccess::replay(argv[1], outputDirectory);
 
-    std::cout << "UI replay passed: typing, View menu, line numbers, vertical and horizontal scrolling.\n";
+    std::cout << "UI replay passed: workspace tree, pane resizing, tabs, gutter sizing, terminal input, and scrolling.\n";
     return 0;
 }

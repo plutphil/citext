@@ -2,15 +2,19 @@
 
 #ifndef _WIN32
 #include <X11/Xatom.h>
+#include <sys/wait.h>
 #endif
 #ifdef _WIN32
 #include <commdlg.h>
+#include <objbase.h>
+#include <shlobj.h>
 #endif
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #ifdef _WIN32
 #include <fstream>
 #include <filesystem>
@@ -19,7 +23,7 @@
 #include <utility>
 
 void Editor::handlePointerMove(int x, int y) {
-    bool overEditor = x >= 0 && x < width && y >= menuBarHeight() && y < height - statusBarHeight();
+    bool overEditor = x >= editorContentLeft() && x < width && y >= editorContentTop() && y < editorContentBottom();
     if (pointerOverEditorArea != overEditor) {
         pointerOverEditorArea = overEditor;
         dirty = true;
@@ -33,12 +37,29 @@ void Editor::handlePointerMove(int x, int y) {
             ? int(std::lround(double(position) / travel * maxHorizontalScroll())) : 0;
         dirty = true;
     } else if (draggingScrollbar) {
-        int top = menuBarHeight() + 4;
-        int track = std::max(1, height - statusBarHeight() - top - scaleUi(8) - horizontalScrollbarHeight());
+        int top = editorContentTop() + 4;
+        int track = std::max(1, editorContentBottom() - top - scaleUi(8) - horizontalScrollbarHeight());
         int thumb = scrollbarThumbHeight(track);
         int travel = std::max(1, track - thumb);
         int position = std::clamp(y - top - scrollbarGrabOffset, 0, travel);
         scroll = size_t(std::lround(double(position) / travel * maxScroll()));
+        dirty = true;
+    } else if (draggingExplorerSplitter) {
+        int pixels = std::clamp(x, scaleUi(140), std::max(scaleUi(140), width / 2));
+        explorerWidth = std::max(140, (pixels * 100 + uiZoomPercent / 2) / uiZoomPercent);
+        dirty = true;
+    } else if (draggingTerminalSplitter) {
+        int pixels = std::clamp(explorerContentBottom() - y, scaleUi(80), std::max(scaleUi(80), height / 2));
+        terminalHeight = std::max(80, (pixels * 100 + uiZoomPercent / 2) / uiZoomPercent);
+        dirty = true;
+    } else if (draggingExplorerScrollbar) {
+        int trackTop = menuBarHeight() + scaleUi(38);
+        int trackHeight = std::max(1, explorerContentBottom() - trackTop);
+        int thumbHeight = std::max(scaleUi(24), int(double(trackHeight) * explorerVisibleEntries() /
+                                                      std::max<size_t>(1, explorerItems.size())));
+        int travel = std::max(1, trackHeight - thumbHeight);
+        int position = std::clamp(y - trackTop - explorerScrollbarGrabOffset, 0, travel);
+        explorerScroll = size_t(std::lround(double(position) / travel * maxExplorerScroll()));
         dirty = true;
     } else if (draggingSelection) {
         placeCaret(x, y);
@@ -53,7 +74,7 @@ void Editor::handlePointerMove(int x, int y) {
         int nextItem = -1;
         if (menuOpen >= 0 && y >= menuBarHeight()) {
             int menuX = scaleUi(menuOpen == 0 ? 8 : 72);
-            int count = menuOpen == 0 ? 4 : 7;
+            int count = menuOpen == 0 ? 5 : 9;
             int row = (y - menuBarHeight()) / menuItemHeightPx();
             if (x >= menuX && x < menuX + menuWidthPx() && row >= 0 && row < count) nextItem = row;
         }
@@ -70,10 +91,14 @@ void Editor::handlePointerMove(int x, int y) {
 }
 
 void Editor::cancelPointerDrag() {
-    if (draggingScrollbar || draggingHorizontalScrollbar || draggingSelection) dirty = true;
+    if (draggingScrollbar || draggingHorizontalScrollbar || draggingSelection || draggingExplorerSplitter ||
+        draggingTerminalSplitter || draggingExplorerScrollbar) dirty = true;
     draggingScrollbar = false;
     draggingHorizontalScrollbar = false;
     draggingSelection = false;
+    draggingExplorerSplitter = false;
+    draggingTerminalSplitter = false;
+    draggingExplorerScrollbar = false;
 }
 
 bool Editor::handleKey(const EditorKeyEvent& event) {
@@ -86,6 +111,20 @@ bool Editor::handleKey(const EditorKeyEvent& event) {
     bool alt = event.alt;
     if (control && key == static_cast<EditorKey>('Q')) return false;
     if (mode != Mode::Normal) return handleModalKey(key, event.text);
+    if (terminalFocused) {
+        dirty = true;
+        if (key == EditorKey::Escape) {
+            terminalFocused = false;
+        } else if (key == EditorKey::Enter) {
+            runTerminalCommand();
+        } else if (key == EditorKey::Backspace) {
+            if (!terminalInput.empty()) terminalInput.pop_back();
+        } else {
+            for (unsigned char character : event.text)
+                if (character >= 32 && character < 127) terminalInput.push_back(char(character));
+        }
+        return true;
+    }
     if (control && alt && (key == static_cast<EditorKey>('+') || key == static_cast<EditorKey>('=') || key == EditorKey::Add)) {
         changeUiZoom(uiZoomPercent + 10);
         return true;
@@ -512,21 +551,11 @@ bool Editor::handleModalKey(EditorKey key, const std::string& text) {
         mode = Mode::Normal;
         return true;
     }
-    if (mode == Mode::Open) {
+    if (mode == Mode::Open || mode == Mode::OpenFolder) {
         if (key == EditorKey::Enter) {
-            std::string previous = filePath;
-            filePath = promptText;
-            if (loadFile()) {
-                cursorLine = cursorColumn = scroll = 0;
-                clearSelection();
-                title = "Lazy Text Editor - " + filePath;
-                updateWindowTitle();
-                savePreferences();
-                mode = Mode::Normal;
-            } else {
-                filePath = previous;
-                promptError = "Cannot open file";
-            }
+            bool opened = mode == Mode::Open ? openDocument(promptText) : setWorkspaceFolder(promptText);
+            if (opened) mode = Mode::Normal;
+            else promptError = mode == Mode::Open ? "Cannot open file" : "Cannot open folder";
         } else if (key == EditorKey::Backspace) {
             if (!promptText.empty()) promptText.pop_back();
         } else {
@@ -600,6 +629,266 @@ void Editor::handleModalClick(const EditorPointerEvent& event) {
     dirty = true;
 }
 
+void Editor::captureActiveTab() {
+    if (activeTab >= tabs.size()) return;
+    DocumentTab& tab = tabs[activeTab];
+    tab.filePath = filePath;
+    tab.lines = lines;
+    tab.cursorLine = cursorLine;
+    tab.cursorColumn = cursorColumn;
+    tab.scroll = scroll;
+    tab.horizontalScroll = horizontalScroll;
+    tab.selectionAnchorLine = selectionAnchorLine;
+    tab.selectionAnchorColumn = selectionAnchorColumn;
+    tab.selectionActive = selectionActive;
+}
+
+void Editor::adjustTabScroll() {
+    if (tabs.empty()) {
+        tabScroll = 0;
+        return;
+    }
+    size_t visible = visibleTabCount();
+    size_t maxScroll = tabs.size() > visible ? tabs.size() - visible : 0;
+    tabScroll = std::min(tabScroll, maxScroll);
+    if (activeTab < tabScroll) tabScroll = activeTab;
+    else if (activeTab >= tabScroll + visible) tabScroll = activeTab - visible + 1;
+}
+
+void Editor::restoreTab(size_t index) {
+    if (index >= tabs.size()) return;
+    if (activeTab != index) captureActiveTab();
+    activeTab = index;
+    const DocumentTab& tab = tabs[index];
+    filePath = tab.filePath;
+    lines = tab.lines.empty() ? std::vector<std::string>{""} : tab.lines;
+    cursorLine = std::min(tab.cursorLine, lines.size() - 1);
+    cursorColumn = std::min(tab.cursorColumn, lines[cursorLine].size());
+    scroll = std::min(tab.scroll, maxScroll());
+    horizontalScroll = tab.horizontalScroll;
+    selectionAnchorLine = std::min(tab.selectionAnchorLine, lines.size() - 1);
+    selectionAnchorColumn = std::min(tab.selectionAnchorColumn, lines[selectionAnchorLine].size());
+    selectionActive = tab.selectionActive;
+    terminalFocused = false;
+    horizontalExtentDirty = true;
+    title = filePath.empty() ? "Lazy Text Editor" : "Lazy Text Editor - " + filePath;
+    refreshExplorer();
+    adjustTabScroll();
+    updateWindowTitle();
+    dirty = true;
+}
+
+bool Editor::openDocument(const std::string& path) {
+    if (path.empty()) return false;
+    std::error_code error;
+    std::filesystem::path target = std::filesystem::u8path(path);
+    if (target.is_relative()) target = std::filesystem::absolute(target, error);
+    if (!error) target = target.lexically_normal();
+    const std::string normalizedPath = target.u8string();
+    auto keyFor = [](const std::string& value) {
+        std::error_code pathError;
+        std::filesystem::path candidate = std::filesystem::u8path(value);
+        if (candidate.is_relative()) candidate = std::filesystem::absolute(candidate, pathError);
+        return (pathError ? candidate : candidate.lexically_normal()).u8string();
+    };
+    captureActiveTab();
+    for (size_t index = 0; index < tabs.size(); ++index) {
+        if (!tabs[index].filePath.empty() && keyFor(tabs[index].filePath) == normalizedPath) {
+            restoreTab(index);
+            return true;
+        }
+    }
+
+    bool replaceBlank = tabs.size() == 1 && tabs[0].filePath.empty() &&
+                        tabs[0].lines.size() == 1 && tabs[0].lines[0].empty();
+    const std::string previousPath = filePath;
+    const std::vector<std::string> previousLines = lines;
+    filePath = normalizedPath;
+    if (!loadFile()) {
+        filePath = previousPath;
+        lines = previousLines;
+        return false;
+    }
+    cursorLine = cursorColumn = scroll = 0;
+    horizontalScroll = 0;
+    selectionAnchorLine = selectionAnchorColumn = 0;
+    selectionActive = false;
+    terminalFocused = false;
+    DocumentTab tab;
+    tab.filePath = filePath;
+    tab.lines = lines;
+    if (replaceBlank) tabs[activeTab] = std::move(tab);
+    else {
+        tabs.push_back(std::move(tab));
+        activeTab = tabs.size() - 1;
+    }
+    title = "Lazy Text Editor - " + filePath;
+    explorerScroll = 0;
+    refreshExplorer();
+    adjustTabScroll();
+    updateWindowTitle();
+    savePreferences();
+    dirty = true;
+    return true;
+}
+
+bool Editor::setWorkspaceFolder(const std::string& path) {
+    if (path.empty()) return false;
+    std::error_code error;
+    std::filesystem::path selected = std::filesystem::u8path(path);
+    if (selected.is_relative()) selected = std::filesystem::absolute(selected, error);
+    if (error || !std::filesystem::is_directory(selected, error) || error) return false;
+    std::filesystem::path canonical = std::filesystem::weakly_canonical(selected, error);
+    workspaceRoot = error ? selected.lexically_normal() : std::move(canonical);
+    expandedExplorerFolders.clear();
+    explorerScroll = 0;
+    refreshExplorer();
+    savePreferences();
+    dirty = true;
+    return true;
+}
+
+void Editor::openFolder() {
+#ifdef _WIN32
+    BROWSEINFOW browse{};
+    browse.hwndOwner = window;
+    browse.lpszTitle = L"Select a workspace folder";
+    browse.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
+    PIDLIST_ABSOLUTE selected = SHBrowseForFolderW(&browse);
+    if (selected) {
+        wchar_t widePath[MAX_PATH]{};
+        if (SHGetPathFromIDListW(selected, widePath)) {
+            int count = WideCharToMultiByte(CP_UTF8, 0, widePath, -1, nullptr, 0, nullptr, nullptr);
+            if (count > 1) {
+                std::string path(size_t(count), '\0');
+                if (WideCharToMultiByte(CP_UTF8, 0, widePath, -1, path.data(), count, nullptr, nullptr)) {
+                    path.resize(size_t(count - 1));
+                    setWorkspaceFolder(path);
+                }
+            }
+        }
+        CoTaskMemFree(selected);
+    }
+#else
+    static const char* commands[] = {
+        "zenity --file-selection --directory --title='Open Folder' 2>/dev/null",
+        "kdialog --getexistingdirectory \"$HOME\" 2>/dev/null",
+    };
+    bool available = false;
+    for (const char* command : commands) {
+        FILE* pipe = popen(command, "r");
+        if (!pipe) continue;
+        char buffer[512];
+        std::string path;
+        while (std::fgets(buffer, sizeof(buffer), pipe)) path += buffer;
+        int status = pclose(pipe);
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 127) continue;
+        available = true;
+        while (!path.empty() && (path.back() == '\n' || path.back() == '\r')) path.pop_back();
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 0 && !path.empty()) setWorkspaceFolder(path);
+        break;
+    }
+    if (!available) {
+        mode = Mode::OpenFolder;
+        promptText.clear();
+        promptError.clear();
+    }
+#endif
+    dirty = true;
+}
+
+void Editor::refreshExplorer() {
+    explorerItems.clear();
+    if (workspaceRoot.empty()) return;
+    std::function<void(const std::filesystem::path&, int)> appendChildren;
+    appendChildren = [&](const std::filesystem::path& directory, int depth) {
+        std::vector<std::filesystem::directory_entry> entries;
+        std::error_code error;
+        std::filesystem::directory_iterator entry(directory,
+            std::filesystem::directory_options::skip_permission_denied, error);
+        const std::filesystem::directory_iterator end;
+        while (!error && entry != end) {
+            std::error_code entryError;
+            if (!entry->is_symlink(entryError) && !entryError) entries.push_back(*entry);
+            entry.increment(error);
+        }
+        std::sort(entries.begin(), entries.end(), [](const auto& left, const auto& right) {
+            std::error_code leftError, rightError;
+            bool leftDirectory = left.is_directory(leftError);
+            bool rightDirectory = right.is_directory(rightError);
+            if (leftDirectory != rightDirectory) return leftDirectory;
+            return left.path().filename().u8string() < right.path().filename().u8string();
+        });
+        for (const auto& child : entries) {
+            std::error_code childError;
+            bool directoryChild = child.is_directory(childError);
+            if (childError) continue;
+            explorerItems.push_back({child.path(), depth, directoryChild});
+            std::string key = child.path().lexically_normal().u8string();
+            if (directoryChild && expandedExplorerFolders.count(key)) appendChildren(child.path(), depth + 1);
+        }
+    };
+    appendChildren(workspaceRoot, 0);
+    explorerScroll = std::min(explorerScroll, maxExplorerScroll());
+}
+
+void Editor::activateExplorerEntry(int row) {
+    size_t index = explorerScroll + size_t(row);
+    if (index >= explorerItems.size()) return;
+    const ExplorerItem item = explorerItems[index];
+    if (item.directory) {
+        std::string key = item.path.lexically_normal().u8string();
+        if (expandedExplorerFolders.erase(key) == 0) expandedExplorerFolders.insert(std::move(key));
+        refreshExplorer();
+        return;
+    }
+    openDocument(item.path.u8string());
+}
+
+void Editor::runTerminalCommand() {
+    std::string command = terminalInput;
+    terminalInput.clear();
+    if (command.empty()) return;
+    terminalScroll = 0;
+    terminalOutput.push_back("> " + command);
+#ifdef _WIN32
+    std::string shellCommand = "cd /d \"" + workspaceRoot.u8string() + "\" && " + command + " 2>&1";
+    FILE* pipe = _popen(shellCommand.c_str(), "r");
+#else
+    std::string directory = workspaceRoot.string();
+    std::string quotedDirectory = "'";
+    for (char character : directory) {
+        if (character == '\'') quotedDirectory += "'\\''";
+        else quotedDirectory += character;
+    }
+    quotedDirectory += "'";
+    std::string shellCommand = "cd " + quotedDirectory + " && " + command + " 2>&1";
+    FILE* pipe = popen(shellCommand.c_str(), "r");
+#endif
+    if (!pipe) {
+        terminalOutput.emplace_back("Unable to start command");
+    } else {
+        char buffer[512];
+        while (std::fgets(buffer, sizeof(buffer), pipe)) {
+            std::string output(buffer);
+            while (!output.empty() && (output.back() == '\n' || output.back() == '\r')) output.pop_back();
+            if (output.size() > 120) output.resize(120);
+            terminalOutput.push_back(std::move(output));
+        }
+#ifdef _WIN32
+        int status = _pclose(pipe);
+        terminalOutput.push_back("[exit " + std::to_string(status) + "]");
+#else
+        int status = pclose(pipe);
+        int exitCode = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+        terminalOutput.push_back("[exit " + std::to_string(exitCode) + "]");
+#endif
+    }
+    if (terminalOutput.size() > 100)
+        terminalOutput.erase(terminalOutput.begin(), terminalOutput.begin() + (terminalOutput.size() - 100));
+    terminalFocused = true;
+}
+
 void Editor::openFile() {
 #ifdef _WIN32
     wchar_t selectedPath[32768]{};
@@ -622,17 +911,7 @@ void Editor::openFile() {
                 return;
             }
             selectedUtf8.resize(size_t(utf8Count - 1));
-            std::string previous = filePath;
-            filePath = std::move(selectedUtf8);
-            if (loadFile()) {
-                cursorLine = cursorColumn = scroll = 0;
-                clearSelection();
-                title = "Lazy Text Editor - " + filePath;
-                updateWindowTitle();
-                savePreferences();
-            } else {
-                filePath = previous;
-            }
+            openDocument(selectedUtf8);
         }
     }
     dirty = true;
@@ -665,17 +944,7 @@ void Editor::openFile() {
         promptText.clear();
         promptError.clear();
     } else if (picked) {
-        std::string previous = filePath;
-        filePath = path;
-        if (loadFile()) {
-            cursorLine = cursorColumn = scroll = 0;
-            clearSelection();
-            title = "Lazy Text Editor - " + filePath;
-            updateWindowTitle();
-            savePreferences();
-        } else {
-            filePath = previous;
-        }
+        openDocument(path);
     }
     dirty = true;
 #endif
@@ -738,4 +1007,8 @@ void Editor::saveFile() {
     std::fclose(file);
 #endif
     std::printf("Saved %s\n", filePath.c_str());
+    title = "Lazy Text Editor - " + filePath;
+    captureActiveTab();
+    updateWindowTitle();
+    refreshExplorer();
 }

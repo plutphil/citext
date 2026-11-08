@@ -56,9 +56,9 @@ struct EditorTestAccess {
         deleteEvent.key = EditorKey::Delete;
         require(editor.handleKey(deleteEvent), "Delete should keep the editor open");
 
-        editor.handlePointerMove(200, 100);
+        editor.handlePointerMove(300, 100);
         editor.handleButtonPress({10, 10, 1, false, false});
-        editor.handleButtonPress({10, 30 + 2 * 32 + 1, 1, false, false});
+        editor.handleButtonPress({10, 30 + 3 * 32 + 1, 1, false, false});
 
         return {editor.lines, editor.cursorLine, editor.cursorColumn, editor.menuOpen,
                 static_cast<int>(editor.mode), editor.pointerOverEditorArea, editor.rendererBackend()};
@@ -67,6 +67,8 @@ struct EditorTestAccess {
             static void roundTripPreferences(const std::filesystem::path& document) {
             {
                 Editor editor(document.string().c_str(), true, false);
+                    require(editor.setWorkspaceFolder(document.parent_path().string()),
+                        "workspace folder should be accepted before saving preferences");
                 editor.adjustSetting(1, 1);
         #if EDITOR_ENABLE_OPENGL
                 editor.adjustSetting(11, 1);
@@ -74,6 +76,7 @@ struct EditorTestAccess {
             }
             Editor restored(nullptr, false, false, false, true);
             require(restored.filePath == document.string(), "startup should restore the last opened document");
+            require(restored.workspaceRoot == document.parent_path(), "startup should restore the selected workspace folder");
             require(restored.tabWidth == 5, "settings should survive an editor restart");
         #if EDITOR_ENABLE_OPENGL
             require(restored.rendererBackend() == RendererBackend::OpenGL,

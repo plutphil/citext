@@ -32,7 +32,7 @@ On a desktop session with X11, Wine, and ImageMagick installed, run:
 ./scripts/test-platforms.sh
 ```
 
-This builds both platforms, runs the Linux input tests and simulated Win32 message tests under Wine, then replays typing, View-menu clicks, line-number toggling, vertical scroll down/up, caret blinking after scrolling, and horizontal scrolling in both software renderers. It saves a screenshot after each action and fails if any corresponding frame has different dimensions or pixels. PPM captures, optional PNG previews, and logs are written to the ignored `screenshots/platform-test/` directory. Pass a different source file as the first argument to use it for the replay.
+This builds both platforms, runs the Linux input tests and simulated Win32 message tests under Wine, then replays typing, pane toggles and resizing, tab switching, explorer scrolling, terminal input, line-number toggling, vertical scroll down/up, caret blinking after scrolling, and horizontal scrolling in both software renderers. It saves a screenshot after each action and fails if any corresponding frame has different dimensions or pixels. PPM captures, optional PNG previews, and logs are written to the ignored `screenshots/platform-test/` directory. Pass a different source file as the first argument to use it for the replay.
 
 ## Docker
 
@@ -60,3 +60,5 @@ ctest --test-dir build --output-on-failure
 ```
 
 Run the editor with `./build/citetext`. The benchmark executable is `./build/bench`.
+
+The editor opens with a full-height file explorer beside the editor and a command/output terminal below the editor column. Use `File > Open Folder...` to set the workspace root; the expandable explorer stays within that folder, and the workspace is remembered between launches. Drag either divider to resize its pane. Files open in editor tabs, which retain their buffer and cursor state while switching. The terminal runs one command at a time in the workspace and captures its output.
