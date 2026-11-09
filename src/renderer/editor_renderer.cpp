@@ -1,5 +1,22 @@
 #include "editor.h"
 
+bool Editor::rebuildFontCache(bool uiFont) {
+    if (rendererBackend() == RendererBackend::Software) {
+    if (!softwareReady) return true;
+    } else {
+#if EDITOR_ENABLE_OPENGL
+    if (!glReady) return true;
+#ifdef _WIN32
+    if (!wglMakeCurrent(deviceContext, context)) return false;
+#else
+    if (!glXMakeCurrent(display, window, context)) return false;
+#endif
+#endif
+    }
+    return uiFont ? buildGlyphCache(uiFontSize, uiGlyphs, true, &uiAscent, &uiLineHeight)
+          : buildGlyphCache(fontSize, glyphs, false, &ascent, &lineHeight);
+}
+
 bool Editor::renderIfDirty() {
     if (!dirty) return true;
     if (rendererBackend() == RendererBackend::Software) {

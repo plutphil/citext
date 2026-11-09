@@ -148,6 +148,7 @@ private:
     bool beginSoftwareFrame();
     void endSoftwareFrame();
     bool buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int* outAscent, int* outLineHeight);
+    bool rebuildFontCache(bool uiFont);
     void drawSoftwareGlyph(const Glyph& glyph, int x, int y, float r, float g, float b,
                            int clipLeft = 0, int clipRight = -1);
     void fillSoftwareRect(int x, int y, int w, int h, float r, float g, float b, float alpha = 1.f);
@@ -181,9 +182,10 @@ private:
     bool openDocument(const std::string& path);
     void adjustTabScroll();
     void runTerminalCommand();
+    bool handleTerminalKey(const EditorKeyEvent& event);
+    void resizeTerminal();
 #ifndef _WIN32
     bool startTerminalShell();
-    void resizeTerminal();
     void enterTerminalScreen();
     void scrollTerminalScreen(int lines);
     void writeTerminalCharacter(unsigned char character);

@@ -22,14 +22,11 @@ endif()
 if(BUILD_BENCHMARKS AND NOT WIN32)
   find_package(OpenGL REQUIRED)
   pkg_check_modules(BENCH_DEPS REQUIRED IMPORTED_TARGET sdl2 glfw3 freetype2 cairo x11)
-  add_executable(bench
-    benchmarks/bench_main.cpp
-    src/window_sdl.cpp
-    src/window_glfw.cpp
-    src/window_x11.cpp
-    src/text_cpu.cpp
-    src/text_pixel.cpp
-    src/text_gl.cpp)
+  file(GLOB_RECURSE BENCHMARK_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/benchmarks/*.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark/*.cpp")
+  add_executable(bench ${BENCHMARK_SOURCES})
+  target_include_directories(bench PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/benchmark)
   target_link_libraries(bench PRIVATE PkgConfig::BENCH_DEPS OpenGL::GL)
   target_compile_options(bench PRIVATE -Wall -Wextra)
 endif()
@@ -48,28 +45,27 @@ function(configure_editor_module target)
   target_compile_options(${target} PRIVATE -Wall -Wextra)
 endfunction()
 
-add_library(editor_renderer STATIC
-  src/editor_render.cpp
-  src/editor_renderer.cpp
-  src/editor_renderer_gl.cpp
-  src/editor_renderer_software.cpp)
-add_library(editor_runtime STATIC
-  src/editor_core.cpp
-  src/editor_file_dialog.cpp
-  src/editor_input.cpp
-  src/editor_api.cpp)
+file(GLOB_RECURSE EDITOR_RENDERER_SOURCES CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/renderer/*.cpp")
+file(GLOB_RECURSE EDITOR_RUNTIME_SOURCES CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/*.cpp")
+if(WIN32)
+  set(EDITOR_PLATFORM_DIRECTORY win32)
+else()
+  set(EDITOR_PLATFORM_DIRECTORY x11)
+endif()
+file(GLOB_RECURSE EDITOR_PLATFORM_SOURCES CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/platform/${EDITOR_PLATFORM_DIRECTORY}/*.cpp")
+
+add_library(editor_renderer OBJECT ${EDITOR_RENDERER_SOURCES})
+add_library(editor_runtime STATIC ${EDITOR_RUNTIME_SOURCES})
+add_library(editor_platform OBJECT ${EDITOR_PLATFORM_SOURCES})
 
 if(WIN32)
-  add_library(editor_platform STATIC
-    src/editor_window_win32.cpp
-    src/editor_input_win32.cpp)
-  target_link_libraries(editor_platform PRIVATE user32 gdi32 comdlg32)
+  target_link_libraries(editor_platform PRIVATE user32 gdi32 comdlg32 shell32 ole32)
   target_link_libraries(editor_renderer PRIVATE Freetype::Freetype)
   target_link_libraries(editor_runtime PRIVATE Freetype::Freetype user32 gdi32 comdlg32 shell32 ole32)
 else()
-  add_library(editor_platform STATIC
-    src/editor_window_x11.cpp
-    src/editor_input_x11.cpp)
   target_link_libraries(editor_platform PRIVATE X11::X11 ${X11_Xext_LIB})
   target_link_libraries(editor_renderer PRIVATE PkgConfig::FREETYPE X11::X11 ${X11_Xext_LIB})
   target_link_libraries(editor_runtime PRIVATE PkgConfig::FREETYPE X11::X11 ${X11_Xext_LIB})
@@ -121,7 +117,9 @@ if(BUILD_TESTING)
   endif()
 endif()
 
-add_executable(citetext src/lazy_gl_editor.cpp)
+file(GLOB_RECURSE EDITOR_APP_SOURCES CONFIGURE_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/app/*.cpp")
+add_executable(citetext ${EDITOR_APP_SOURCES})
 target_include_directories(citetext PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(citetext PRIVATE editor_runtime)
 target_compile_options(citetext PRIVATE -Wall -Wextra)

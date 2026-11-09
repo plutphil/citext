@@ -12,7 +12,7 @@
 #include <cstring>
 #include <numeric>
 
-#include "../src/common.h"
+#include "common.h"
 
 std::unique_ptr<AppWindow> makeSdlWindow(bool accel);
 std::unique_ptr<AppWindow> makeGlfwWindow();

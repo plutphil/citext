@@ -2,6 +2,20 @@
 
 A C++17 text editor and rendering benchmark with Linux/X11 and Windows backends. The Linux benchmark compares SDL, GLFW, and X11 window paths with FreeType, Cairo, pixel-font, and OpenGL text renderers.
 
+## Source Layout
+
+- `include/lazy_editor/`: public editor, input, and renderer API.
+- `src/app/`: editor executable entry point.
+- `src/runtime/`: input commands, editing, document tabs, explorer, settings, layout, and terminal screen state.
+- `src/platform/x11/`: X11 windows, event loop, clipboard, cursors, dialogs, image presentation, and POSIX PTY transport.
+- `src/platform/win32/`: matching Windows services and one-shot terminal commands.
+- `src/renderer/`: document and panel drawing, syntax colors, font caches, and software/OpenGL rendering.
+- `src/benchmark/`: standalone benchmark window and text backends; `benchmarks/` contains its entry point.
+
+CMake discovers implementation files with module-scoped `GLOB_RECURSE CONFIGURE_DEPENDS`, selecting only the current platform directory. Adding or removing a source in these directories triggers reconfiguration on the next build. Platform and renderer object libraries are assembled into the `editor_runtime` static library; consumers continue linking that target.
+
+X11/Win32 are system integrations, while software/OpenGL are rendering choices. Input handling calls native services for clipboard, cursor, dialogs, and terminal keys, and calls the renderer to rebuild font caches without making WGL/GLX calls itself. The internal `Editor` class still owns shared state and native handles; this is a source and service-boundary separation, not a fully platform-independent document-model library. Its internal header remains at `src/editor.h` for tests and implementation units.
+
 ## Build Everything
 
 On Debian or Ubuntu, install the native and MinGW build dependencies:
@@ -73,7 +87,7 @@ Run `copilot` in the terminal to start Copilot CLI. CLI authentication is separa
 
 ```sh
 CITETEXT_TERMINAL_SMOKE_COMMAND='timeout --kill-after=2s 8s copilot --disable-builtin-mcps --log-level none' \
-  ./build/editor_ui_replay src/editor_input.cpp "$PWD/build/ui-replay-copilot"
+  ./build/editor_ui_replay src/runtime/editor_input.cpp "$PWD/build/ui-replay-copilot"
 ```
 
 Use an absolute output directory for UI replay because its Bash completion test changes the shell's working directory.
