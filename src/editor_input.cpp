@@ -2,6 +2,7 @@
 
 #ifndef _WIN32
 #include <X11/Xatom.h>
+#include <X11/cursorfont.h>
 #include <sys/wait.h>
 #endif
 #ifdef _WIN32
@@ -22,7 +23,115 @@
 #include <string>
 #include <utility>
 
+Editor::PointerCursor Editor::pointerCursorAt(int x, int y) const {
+    if (x < 0 || y < 0 || x >= width || y >= height) return PointerCursor::Arrow;
+    if (mode == Mode::Open || mode == Mode::OpenFolder) {
+        int promptWidth = std::min(scaleUi(600), width - scaleUi(40));
+        int promptLeft = (width - promptWidth) / 2;
+        int promptTop = menuBarHeight() + scaleUi(40);
+        if (x >= promptLeft + scaleUi(12) && x < promptLeft + promptWidth - scaleUi(12) &&
+            y >= promptTop + scaleUi(38) && y < promptTop + scaleUi(68))
+            return PointerCursor::Text;
+        return PointerCursor::Arrow;
+    }
+    if (mode == Mode::Settings) {
+        int panelWidth = scaleUi(kPanelWidth), panelHeight = scaleUi(kPanelHeight);
+        int panelLeft = (width - panelWidth) / 2, panelTop = (height - panelHeight) / 2;
+        if (x >= panelLeft && x < panelLeft + panelWidth && y >= panelTop && y < panelTop + panelHeight) {
+            int closeLeft = panelLeft + panelWidth - scaleUi(40);
+            if (x >= closeLeft && y < panelTop + scaleUi(40)) return PointerCursor::Hand;
+            int rowTop = panelTop + scaleUi(48);
+            int row = (y - rowTop) / scaleUi(kSettingsRowHeight);
+            if (y >= rowTop && row >= 0 && row < kSettingsRows) return PointerCursor::Hand;
+        }
+        return PointerCursor::Arrow;
+    }
+    if (mode != Mode::Normal) return PointerCursor::Arrow;
+    if (draggingExplorerSplitter || (menuOpen < 0 && explorerVisible &&
+        std::abs(x - editorContentLeft()) <= scaleUi(5) && y >= menuBarHeight() && y < explorerContentBottom()))
+        return PointerCursor::ResizeHorizontal;
+    if (draggingTerminalSplitter || (menuOpen < 0 && terminalVisible &&
+        std::abs(y - editorContentBottom()) <= scaleUi(5) && x >= editorContentLeft() &&
+        x < width - scrollbarWidthPx()))
+        return PointerCursor::ResizeVertical;
+    if (draggingSelection) return PointerCursor::Text;
+
+    if (y < menuBarHeight()) {
+        if (x < scaleUi(160)) return PointerCursor::Hand;
+        return PointerCursor::Arrow;
+    }
+    if (menuOpen >= 0) {
+        int menuX = scaleUi(menuOpen == 0 ? 8 : 72);
+        int row = (y - menuBarHeight()) / menuItemHeightPx();
+        int count = menuOpen == 0 ? 5 : 9;
+        if (x >= menuX && x < menuX + menuWidthPx() && row >= 0 && row < count)
+            return PointerCursor::Hand;
+    }
+    if (explorerVisible && x < explorerWidthPx() && y >= menuBarHeight() && y < explorerContentBottom()) {
+        int trackTop = menuBarHeight() + scaleUi(38);
+        if (maxExplorerScroll() > 0 && x >= explorerWidthPx() - scaleUi(10) && y >= trackTop)
+            return PointerCursor::Hand;
+        if (y >= trackTop) {
+            size_t row = explorerScroll + size_t((y - trackTop) / scaleUi(24));
+            if (row < explorerItems.size()) return PointerCursor::Hand;
+        }
+        return PointerCursor::Arrow;
+    }
+    if (y >= menuBarHeight() && y < editorContentTop() && x >= editorContentLeft()) {
+        int tabAreaRight = width - tabNavigationWidth();
+        if (x >= tabAreaRight) return PointerCursor::Hand;
+        size_t index = tabScroll + size_t((x - editorContentLeft()) / tabWidthPx());
+        return index < tabs.size() ? PointerCursor::Hand : PointerCursor::Arrow;
+    }
+    if (terminalVisible && x >= editorContentLeft() && y >= editorContentBottom() &&
+        y < explorerContentBottom())
+        return PointerCursor::Text;
+    if (x >= editorContentLeft() && x < width - scrollbarWidthPx() &&
+        y >= editorContentTop() && y < editorContentBottom()) {
+        if (maxHorizontalScroll() > 0 && y >= horizontalScrollbarTop()) return PointerCursor::Hand;
+        return PointerCursor::Text;
+    }
+    int scrollbarTop = editorContentTop() + 4;
+    int scrollbarTrack = std::max(1, editorContentBottom() - scrollbarTop - scaleUi(8) - horizontalScrollbarHeight());
+    if (maxScroll() > 0 && x >= width - scrollbarWidthPx() && y >= scrollbarTop &&
+        y < scrollbarTop + scrollbarTrack)
+        return PointerCursor::Hand;
+    return PointerCursor::Arrow;
+}
+
+void Editor::updatePointerCursor(int x, int y) {
+    PointerCursor cursor = pointerCursorAt(x, y);
+    if (cursor == activePointerCursor) return;
+    activePointerCursor = cursor;
+#ifdef _WIN32
+    LPCWSTR resource = MAKEINTRESOURCEW(32512);
+    switch (cursor) {
+        case PointerCursor::Text: resource = MAKEINTRESOURCEW(32513); break;
+        case PointerCursor::Hand: resource = MAKEINTRESOURCEW(32649); break;
+        case PointerCursor::ResizeHorizontal: resource = MAKEINTRESOURCEW(32644); break;
+        case PointerCursor::ResizeVertical: resource = MAKEINTRESOURCEW(32645); break;
+        case PointerCursor::Arrow: break;
+    }
+    activeNativeCursor = LoadCursorW(nullptr, resource);
+    if (window && activeNativeCursor) {
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(activeNativeCursor));
+        SetCursor(activeNativeCursor);
+    }
+#else
+    Cursor nativeCursor = arrowCursor;
+    switch (cursor) {
+        case PointerCursor::Text: nativeCursor = textCursor; break;
+        case PointerCursor::Hand: nativeCursor = handCursor; break;
+        case PointerCursor::ResizeHorizontal: nativeCursor = resizeHorizontalCursor; break;
+        case PointerCursor::ResizeVertical: nativeCursor = resizeVerticalCursor; break;
+        case PointerCursor::Arrow: break;
+    }
+    if (display && window && nativeCursor != None) XDefineCursor(display, window, nativeCursor);
+#endif
+}
+
 void Editor::handlePointerMove(int x, int y) {
+    updatePointerCursor(x, y);
     bool overEditor = x >= editorContentLeft() && x < width && y >= editorContentTop() && y < editorContentBottom();
     if (pointerOverEditorArea != overEditor) {
         pointerOverEditorArea = overEditor;

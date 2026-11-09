@@ -64,6 +64,28 @@ struct EditorTestAccess {
                 static_cast<int>(editor.mode), editor.pointerOverEditorArea, editor.rendererBackend()};
     }
 
+            static void verifyPointerCursors() {
+            Editor editor(nullptr, true, false);
+            require(editor.pointerCursorAt(300, 100) == Editor::PointerCursor::Text,
+                "editor text should use the text cursor");
+            require(editor.pointerCursorAt(20, 10) == Editor::PointerCursor::Hand,
+                "menu items should use the hand cursor");
+            require(editor.pointerCursorAt(300, 40) == Editor::PointerCursor::Hand,
+                "document tabs should use the hand cursor");
+            require(editor.pointerCursorAt(editor.editorContentLeft(), 100) == Editor::PointerCursor::ResizeHorizontal,
+                "explorer splitter should use the horizontal resize cursor");
+            require(editor.pointerCursorAt(300, editor.editorContentBottom()) == Editor::PointerCursor::ResizeVertical,
+                "terminal splitter should use the vertical resize cursor");
+            editor.mode = Editor::Mode::Open;
+            require(editor.pointerCursorAt(500, editor.menuBarHeight() + editor.scaleUi(40) + editor.scaleUi(48)) ==
+                    Editor::PointerCursor::Text,
+                "open-file prompt should use the text cursor");
+            editor.mode = Editor::Mode::Settings;
+            require(editor.pointerCursorAt(300, (editor.height - editor.scaleUi(Editor::kPanelHeight)) / 2 +
+                              editor.scaleUi(60)) == Editor::PointerCursor::Hand,
+                "settings rows should use the hand cursor");
+            }
+
             static void roundTripPreferences(const std::filesystem::path& document) {
             {
                 Editor editor(document.string().c_str(), true, false);
@@ -95,6 +117,7 @@ static bool sameState(const EditorTestAccess::State& left, const EditorTestAcces
 }
 
 int main() {
+    EditorTestAccess::verifyPointerCursors();
     require(editorKeyFromNative(XK_Left) == EditorKey::Left, "X11 Left key should map to EditorKey::Left");
     require(editorKeyFromNative(XK_KP_Enter) == EditorKey::Enter, "X11 keypad Enter should map to EditorKey::Enter");
     require(editorKeyFromNative(XK_a) == static_cast<EditorKey>('A'), "X11 lowercase key should map to uppercase editor key");

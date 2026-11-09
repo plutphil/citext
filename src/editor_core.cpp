@@ -177,6 +177,11 @@ Editor::~Editor() {
         }
     }
     if (gc) XFreeGC(display, gc);
+    if (arrowCursor != None) XFreeCursor(display, arrowCursor);
+    if (textCursor != None) XFreeCursor(display, textCursor);
+    if (handCursor != None) XFreeCursor(display, handCursor);
+    if (resizeHorizontalCursor != None) XFreeCursor(display, resizeHorizontalCursor);
+    if (resizeVerticalCursor != None) XFreeCursor(display, resizeVerticalCursor);
     if (display && window) XDestroyWindow(display, window);
     if (display && colormap) XFreeColormap(display, colormap);
     if (display) XCloseDisplay(display);
@@ -475,6 +480,7 @@ int Editor::run() {
 #else
     bool open = true;
     auto updatePointerArea = [&](int x, int y) {
+        updatePointerCursor(x, y);
         bool overEditor = x >= editorContentLeft() && x < width && y >= editorContentTop() && y < editorContentBottom();
         if (pointerOverEditorArea != overEditor) {
             pointerOverEditorArea = overEditor;
@@ -544,6 +550,7 @@ int Editor::run() {
                 updatePointerArea(event.xcrossing.x, event.xcrossing.y);
                 break;
             case LeaveNotify:
+                updatePointerCursor(-1, -1);
                 if (pointerOverEditorArea) {
                     pointerOverEditorArea = false;
                     dirty = true;

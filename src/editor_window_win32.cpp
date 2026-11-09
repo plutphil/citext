@@ -3,6 +3,13 @@
 namespace {
 
 LRESULT CALLBACK editorWindowProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_SETCURSOR && LOWORD(lParam) == HTCLIENT) {
+        HCURSOR cursor = reinterpret_cast<HCURSOR>(GetWindowLongPtrW(window, GWLP_USERDATA));
+        if (cursor) {
+            SetCursor(cursor);
+            return TRUE;
+        }
+    }
     if (message == WM_CLOSE || message == WM_DESTROY) {
         PostQuitMessage(0);
         return 0;
@@ -29,7 +36,7 @@ bool Editor::initializeNativeWindow() {
         windowClass.style = CS_OWNDC;
         windowClass.lpfnWndProc = editorWindowProc;
         windowClass.hInstance = GetModuleHandleW(nullptr);
-        windowClass.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32513));
+        windowClass.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
         windowClass.hbrBackground = static_cast<HBRUSH>(GetStockObject(BLACK_BRUSH));
         windowClass.lpszClassName = className;
         if (!RegisterClassW(&windowClass) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
@@ -50,6 +57,8 @@ bool Editor::initializeNativeWindow() {
                              bounds.right - bounds.left, bounds.bottom - bounds.top,
                              nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!window) return false;
+    activeNativeCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
+    SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(activeNativeCursor));
     deviceContext = GetDC(window);
     if (!deviceContext) return false;
 #if EDITOR_ENABLE_OPENGL

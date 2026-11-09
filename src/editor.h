@@ -61,6 +61,9 @@ private:
     bool initializeNativeWindow();
     bool saveScreenshot(const char* path);
     static double elapsed(Clock::time_point from);
+    enum class PointerCursor { Arrow, Text, Hand, ResizeHorizontal, ResizeVertical };
+    PointerCursor pointerCursorAt(int x, int y) const;
+    void updatePointerCursor(int x, int y);
     int menuBarHeight() const;
     int scaleUi(int value) const;
     int textPaddingPx() const;
@@ -182,6 +185,7 @@ private:
 #ifdef _WIN32
     HWND window = nullptr;
     HDC deviceContext = nullptr;
+    HCURSOR activeNativeCursor = nullptr;
     bool captureGlFrame = false;
     std::vector<unsigned char> glScreenshotPixels;
 #if EDITOR_ENABLE_OPENGL
@@ -192,6 +196,8 @@ private:
     XVisualInfo* visual = nullptr;
     Colormap colormap = 0;
     Window window = 0;
+    Cursor arrowCursor = None, textCursor = None, handCursor = None;
+    Cursor resizeHorizontalCursor = None, resizeVerticalCursor = None;
 #if EDITOR_ENABLE_OPENGL
     GLXContext context = nullptr;
 #endif
@@ -251,6 +257,7 @@ private:
     int explorerWidth = kExplorerWidth, terminalHeight = kTerminalHeight;
     int explorerScrollbarGrabOffset = 0;
     bool running = true, pointerOverEditorArea = false;
+    PointerCursor activePointerCursor = PointerCursor::Arrow;
     bool explorerVisible = true, terminalVisible = true, terminalFocused = false;
     bool draggingScrollbar = false, draggingHorizontalScrollbar = false, draggingSelection = false;
     bool draggingExplorerSplitter = false, draggingTerminalSplitter = false, draggingExplorerScrollbar = false;

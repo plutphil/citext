@@ -1,5 +1,6 @@
 #include "editor.h"
 
+#include <X11/cursorfont.h>
 #include <algorithm>
 #include <cstdio>
 #include <sys/select.h>
@@ -40,6 +41,13 @@ bool Editor::initializeNativeWindow() {
                                CopyFromParent, InputOutput, CopyFromParent, CWEventMask, &wa);
     }
     if (!window) return false;
+
+    arrowCursor = XCreateFontCursor(display, XC_left_ptr);
+    textCursor = XCreateFontCursor(display, XC_xterm);
+    handCursor = XCreateFontCursor(display, XC_hand2);
+    resizeHorizontalCursor = XCreateFontCursor(display, XC_sb_h_double_arrow);
+    resizeVerticalCursor = XCreateFontCursor(display, XC_sb_v_double_arrow);
+    if (arrowCursor != None) XDefineCursor(display, window, arrowCursor);
 
     XStoreName(display, window, title.c_str());
     wmDelete = XInternAtom(display, "WM_DELETE_WINDOW", False);
