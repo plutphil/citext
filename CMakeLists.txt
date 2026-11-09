@@ -55,6 +55,7 @@ add_library(editor_renderer STATIC
   src/editor_renderer_software.cpp)
 add_library(editor_runtime STATIC
   src/editor_core.cpp
+  src/editor_file_dialog.cpp
   src/editor_input.cpp
   src/editor_api.cpp)
 

@@ -34,6 +34,7 @@ Editor::PointerCursor Editor::pointerCursorAt(int x, int y) const {
             return PointerCursor::Text;
         return PointerCursor::Arrow;
     }
+    if (mode == Mode::FileDialog) return PointerCursor::Hand;
     if (mode == Mode::Settings) {
         int panelWidth = scaleUi(kPanelWidth), panelHeight = scaleUi(kPanelHeight);
         int panelLeft = (width - panelWidth) / 2, panelTop = (height - panelHeight) / 2;
@@ -660,6 +661,16 @@ bool Editor::handleModalKey(EditorKey key, const std::string& text) {
         mode = Mode::Normal;
         return true;
     }
+    if (mode == Mode::FileDialog) {
+        if (key == EditorKey::Backspace) navigateFileDialog(fileDialogPath.parent_path());
+        else if (key == EditorKey::Enter) acceptFileDialog();
+        else if (key == EditorKey::Up && fileDialogSelected > 0) --fileDialogSelected;
+        else if (key == EditorKey::Down && fileDialogSelected + 1 < fileDialogEntries.size()) ++fileDialogSelected;
+        if (fileDialogSelected < fileDialogScroll) fileDialogScroll = fileDialogSelected;
+        if (fileDialogSelected >= fileDialogScroll + size_t(fileDialogRows()))
+            fileDialogScroll = fileDialogSelected - size_t(fileDialogRows()) + 1;
+        return true;
+    }
     if (mode == Mode::Open || mode == Mode::OpenFolder) {
         if (key == EditorKey::Enter) {
             bool opened = mode == Mode::Open ? openDocument(promptText) : setWorkspaceFolder(promptText);
@@ -707,12 +718,38 @@ void Editor::adjustSetting(int row, int delta) {
 #if EDITOR_ENABLE_OPENGL
         preferredSoftware = !preferredSoftware;
 #endif
-    }
+    } else if (row == 12) internalFileDialog = !internalFileDialog;
     dirty = true;
     if (row != 0 && row != 4 && row != 5) savePreferences();
 }
 
 void Editor::handleModalClick(const EditorPointerEvent& event) {
+    if (mode == Mode::FileDialog) {
+        int left = fileDialogLeft(), top = fileDialogTop(), dialogWidth = fileDialogWidth(), dialogHeight = fileDialogHeight();
+        int sidebar = std::min(scaleUi(170), dialogWidth / 3);
+        int listTop = top + scaleUi(84), rowHeight = scaleUi(28);
+        if (event.button == 4 || event.button == 5) {
+            size_t maximum = fileDialogEntries.size() > size_t(fileDialogRows()) ? fileDialogEntries.size() - size_t(fileDialogRows()) : 0;
+            if (event.button == 4 && fileDialogScroll > 0) --fileDialogScroll;
+            else if (event.button == 5 && fileDialogScroll < maximum) ++fileDialogScroll;
+            dirty = true;
+            return;
+        }
+        if (event.button != 1) return;
+        if (event.x < left || event.x >= left + dialogWidth || event.y < top || event.y >= top + dialogHeight) return;
+        if (event.y >= top + dialogHeight - scaleUi(44)) {
+            if (event.x >= left + dialogWidth - scaleUi(100)) acceptFileDialog();
+            else if (event.x >= left + dialogWidth - scaleUi(200)) { mode = Mode::Normal; dirty = true; }
+        } else if (event.y >= top + scaleUi(44) && event.y < top + scaleUi(76) && event.x < left + scaleUi(46)) {
+            navigateFileDialog(fileDialogPath.parent_path());
+        } else if (event.y >= listTop && event.y < top + dialogHeight - scaleUi(52)) {
+            size_t row = size_t((event.y - listTop) / rowHeight);
+            if (event.x < left + sidebar) {
+                if (row < fileDialogPlaces.size()) navigateFileDialog(fileDialogPlaces[row].second);
+            } else activateFileDialogEntry(fileDialogScroll + row);
+        }
+        return;
+    }
     if (mode != Mode::Settings || event.button != 1) return;
     int panelWidth = scaleUi(kPanelWidth), panelHeight = scaleUi(kPanelHeight);
     int px = (width - panelWidth) / 2, py = (height - panelHeight) / 2;
@@ -781,7 +818,6 @@ void Editor::restoreTab(size_t index) {
     terminalFocused = false;
     horizontalExtentDirty = true;
     title = filePath.empty() ? "Lazy Text Editor" : "Lazy Text Editor - " + filePath;
-    refreshExplorer();
     adjustTabScroll();
     updateWindowTitle();
     dirty = true;
@@ -858,6 +894,7 @@ bool Editor::setWorkspaceFolder(const std::string& path) {
 }
 
 void Editor::openFolder() {
+    if (internalFileDialog) { startFileDialog(true); return; }
 #ifdef _WIN32
     BROWSEINFOW browse{};
     browse.hwndOwner = window;
@@ -898,9 +935,7 @@ void Editor::openFolder() {
         break;
     }
     if (!available) {
-        mode = Mode::OpenFolder;
-        promptText.clear();
-        promptError.clear();
+        startFileDialog(true);
     }
 #endif
     dirty = true;
@@ -999,6 +1034,7 @@ void Editor::runTerminalCommand() {
 }
 
 void Editor::openFile() {
+    if (internalFileDialog) { startFileDialog(false); return; }
 #ifdef _WIN32
     wchar_t selectedPath[32768]{};
     if (!filePath.empty())
@@ -1025,7 +1061,6 @@ void Editor::openFile() {
     }
     dirty = true;
 #else
-    // Try the desktop's native picker; fall back to the in-window prompt if none is installed.
     static const char* commands[] = {
         "zenity --file-selection --title=Open 2>/dev/null",
         "kdialog --getopenfilename \"$HOME\" 2>/dev/null",
@@ -1049,9 +1084,7 @@ void Editor::openFile() {
         break;
     }
     if (!available) {
-        mode = Mode::Open;
-        promptText.clear();
-        promptError.clear();
+        startFileDialog(false);
     } else if (picked) {
         openDocument(path);
     }

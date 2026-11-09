@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -92,6 +93,9 @@ struct EditorTestAccess {
                     require(editor.setWorkspaceFolder(document.parent_path().string()),
                         "workspace folder should be accepted before saving preferences");
                 editor.adjustSetting(1, 1);
+                editor.adjustSetting(12, 1);
+                editor.recentLocations.push_back(document.parent_path().string());
+                editor.savePreferences();
         #if EDITOR_ENABLE_OPENGL
                 editor.adjustSetting(11, 1);
         #endif
@@ -100,6 +104,9 @@ struct EditorTestAccess {
             require(restored.filePath == document.string(), "startup should restore the last opened document");
             require(restored.workspaceRoot == document.parent_path(), "startup should restore the selected workspace folder");
             require(restored.tabWidth == 5, "settings should survive an editor restart");
+            require(restored.internalFileDialog, "file dialog preference should survive an editor restart");
+            require(restored.recentLocations.size() == 1 && restored.recentLocations[0] == document.parent_path().string(),
+                "recent locations should survive an editor restart");
         #if EDITOR_ENABLE_OPENGL
             require(restored.rendererBackend() == RendererBackend::OpenGL,
                 "the configured renderer should be selected at startup");
@@ -108,6 +115,64 @@ struct EditorTestAccess {
                 "renderer selection should fall back to software without OpenGL support");
         #endif
             }
+
+    static void verifyFileDialog(const std::filesystem::path& directory, const std::filesystem::path& document) {
+        Editor editor(nullptr, true, false);
+        editor.internalFileDialog = true;
+        editor.workspaceRoot = directory;
+        editor.openFile();
+        require(editor.mode == Editor::Mode::FileDialog, "open file should use internal dialog when configured");
+        require(editor.fileDialogTask.valid(), "directory listing should run in the background");
+        editor.fileDialogTask.wait();
+        editor.pollFileDialog();
+        require(editor.fileDialogError.empty(), "directory listing should succeed");
+        require(!editor.fileDialogPlaces.empty(), "dialog should provide known locations");
+        bool configuredDocuments = false;
+        for (const auto& place : editor.fileDialogPlaces)
+            if (place.first == "Documents" && place.second == directory / "custom documents") configuredDocuments = true;
+        require(configuredDocuments, "dialog should use the configured XDG documents directory");
+        size_t selected = editor.fileDialogEntries.size();
+        for (size_t index = 0; index < editor.fileDialogEntries.size(); ++index)
+            if (editor.fileDialogEntries[index].path == document) selected = index;
+        require(selected < editor.fileDialogEntries.size(), "dialog should list files");
+        editor.activateFileDialogEntry(selected);
+        require(editor.fileDialogTask.valid(), "file reading should run in the background");
+        editor.fileDialogTask.wait();
+        editor.pollFileDialog();
+        require(editor.mode == Editor::Mode::Normal && editor.lines[0] == "remember me",
+            "selecting a file should open its contents");
+        require(!editor.recentLocations.empty() && editor.recentLocations[0] == directory.string(),
+            "opening a file should remember its directory");
+
+        editor.openFolder();
+        editor.fileDialogTask.wait();
+        editor.pollFileDialog();
+        editor.acceptFileDialog();
+        require(editor.fileDialogTask.valid(), "folder selection should run in the background");
+        editor.fileDialogTask.wait();
+        editor.pollFileDialog();
+        require(editor.mode == Editor::Mode::Normal && editor.workspaceRoot == directory,
+            "selecting a folder should update the workspace");
+
+        editor.openFile();
+        editor.handleModalKey(EditorKey::Escape, "");
+        editor.fileDialogTask.wait();
+        editor.pollFileDialog();
+        require(editor.mode == Editor::Mode::Normal, "cancelled background work should not reopen the dialog");
+
+        editor.openFolder();
+        editor.navigateFileDialog(directory / "missing directory");
+        editor.fileDialogTask.wait();
+        editor.pollFileDialog();
+        if (editor.fileDialogTask.valid()) {
+            editor.fileDialogTask.wait();
+            editor.pollFileDialog();
+        }
+        require(!editor.fileDialogError.empty(), "unreadable directories should report an error");
+        editor.acceptFileDialog();
+        require(editor.mode == Editor::Mode::FileDialog && !editor.fileDialogTask.valid(),
+            "failed navigation should not select the previous directory");
+    }
 };
 
 static bool sameState(const EditorTestAccess::State& left, const EditorTestAccess::State& right) {
@@ -153,7 +218,12 @@ int main() {
         std::ofstream output(document);
         output << "remember me\n";
     }
+    {
+        std::ofstream output(tempRoot / "user-dirs.dirs");
+        output << "XDG_DOCUMENTS_DIR=" << std::quoted((tempRoot / "custom documents").string()) << '\n';
+    }
     EditorTestAccess::roundTripPreferences(document);
+    EditorTestAccess::verifyFileDialog(tempRoot, document);
     if (hadConfigHome) setenv("XDG_CONFIG_HOME", savedConfigHome.c_str(), 1);
     else unsetenv("XDG_CONFIG_HOME");
     std::filesystem::remove_all(tempRoot);

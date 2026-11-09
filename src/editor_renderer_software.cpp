@@ -13,13 +13,15 @@ void Editor::endSoftwareFrame() {
     presentSoftware();
 }
 
-void Editor::drawSoftwareGlyph(const Glyph& glyph, int x, int y, float r, float g, float b) {
+void Editor::drawSoftwareGlyph(const Glyph& glyph, int x, int y, float r, float g, float b,
+                               int clipLeft, int clipRight) {
+    if (clipRight < 0) clipRight = width;
     for (int glyphY = 0; glyphY < glyph.height; ++glyphY) {
         int targetY = y + glyphY;
         if (targetY < 0 || targetY >= height) continue;
         for (int glyphX = 0; glyphX < glyph.width; ++glyphX) {
             int targetX = x + glyphX;
-            if (targetX < 0 || targetX >= width) continue;
+            if (targetX < std::max(0, clipLeft) || targetX >= std::min(width, clipRight)) continue;
             unsigned char alpha = glyph.coverage[size_t(glyphY) * glyph.width + glyphX];
             if (!alpha) continue;
             size_t index = size_t(targetY) * width + targetX;

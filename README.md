@@ -62,3 +62,5 @@ ctest --test-dir build --output-on-failure
 Run the editor with `./build/citetext`. The benchmark executable is `./build/bench`.
 
 The editor opens with a full-height file explorer beside the editor and a command/output terminal below the editor column. Use `File > Open Folder...` to set the workspace root; the expandable explorer stays within that folder, and the workspace is remembered between launches. Drag either divider to resize its pane. Files open in editor tabs, which retain their buffer and cursor state while switching. The terminal runs one command at a time in the workspace and captures its output.
+
+In Settings, set `File dialog` to `Internal` to use the built-in file and folder picker. It offers Home, Documents, Desktop, Downloads, and recently selected locations. Use the arrow keys to select an entry, Enter to open it, Backspace to go up, or the mouse to browse. Directory scans and reading a file selected in this picker run in the background. The internal picker is also used on Linux when no native picker is available.

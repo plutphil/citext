@@ -90,6 +90,13 @@ void Editor::loadPreferences(bool backendExplicit, bool restoreLastFile) {
             else if (key == "scrollbar_width") scrollbarWidth = std::clamp(std::stoi(value), 16, 32);
             else if (key == "text_padding") textPadding = std::clamp(std::stoi(value), 0, 16);
             else if (key == "line_numbers") lineNumbers = std::stoi(value) != 0;
+            else if (key == "internal_file_dialog") internalFileDialog = std::stoi(value) != 0;
+            else if (key == "recent_location") {
+                std::string location;
+                std::istringstream parser(value);
+                if (parser >> std::quoted(location) && !location.empty() && recentLocations.size() < 5)
+                    recentLocations.push_back(std::move(location));
+            }
             else if (key == "renderer") {
                 preferredSoftware = value == "software";
                 rendererConfigured = true;
@@ -136,9 +143,11 @@ void Editor::savePreferences() const {
            << "scrollbar_width=" << scrollbarWidth << '\n'
            << "text_padding=" << textPadding << '\n'
            << "line_numbers=" << int(lineNumbers) << '\n'
+           << "internal_file_dialog=" << int(internalFileDialog) << '\n'
            << "renderer=" << (preferredSoftware ? "software" : "opengl") << '\n'
            << "workspace=" << std::quoted(workspaceRoot.u8string()) << '\n'
            << "last_file=" << std::quoted(filePath) << '\n';
+    for (const auto& location : recentLocations) output << "recent_location=" << std::quoted(location) << '\n';
 }
 
 Editor::~Editor() {
@@ -428,6 +437,7 @@ int Editor::run() {
     bool open = true;
     nextBlink = Clock::now() + milliseconds(500);
     while (open) {
+        pollFileDialog();
         MSG message{};
         while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
             if (message.message == WM_QUIT) {
@@ -474,6 +484,7 @@ int Editor::run() {
         }
         if (dirty && !renderIfDirty()) return 1;
         DWORD waitMs = DWORD(std::max<long long>(0, duration_cast<milliseconds>(remaining).count()));
+        if (fileDialogTask.valid()) waitMs = std::min<DWORD>(waitMs, 30);
         MsgWaitForMultipleObjectsEx(0, nullptr, waitMs, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     }
     return 0;
@@ -489,6 +500,8 @@ int Editor::run() {
     };
     nextBlink = Clock::now() + milliseconds(500);
     while (open) {
+        pollFileDialog();
+        if (dirty && !renderIfDirty()) return 1;
         auto remaining = nextBlink - Clock::now();
         if (remaining <= Clock::duration::zero()) {
             nextBlink = Clock::now() + milliseconds(500);
@@ -501,6 +514,7 @@ int Editor::run() {
         // Events already buffered by Xlib are invisible to select(), so check the queue first.
         if (!XPending(display)) {
             auto remainingUs = std::max<long long>(0, duration_cast<microseconds>(remaining).count());
+            if (fileDialogTask.valid()) remainingUs = std::min<long long>(remainingUs, 30000);
             timeval timeout{long(remainingUs / 1000000), long(remainingUs % 1000000)};
             fd_set input;
             FD_ZERO(&input);
@@ -681,6 +695,13 @@ int Editor::editorContentTop() const { return menuBarHeight() + tabBarHeight(); 
 int Editor::explorerWidthPx() const { return explorerVisible ? std::clamp(scaleUi(explorerWidth), scaleUi(140), std::max(scaleUi(140), width / 2)) : 0; }
 int Editor::terminalHeightPx() const { return terminalVisible ? std::clamp(scaleUi(terminalHeight), scaleUi(80), std::max(scaleUi(80), height / 2)) : 0; }
 int Editor::editorContentLeft() const { return explorerWidthPx(); }
+int Editor::textContentLeft() const {
+    return editorContentLeft() + textPaddingPx() * 2 + lineNumberGutterWidth() +
+           (lineNumbers ? scaleUi(6) : 0);
+}
+int Editor::textViewportWidth() const {
+    return std::max(1, width - scrollbarWidthPx() - textPaddingPx() - textContentLeft());
+}
 int Editor::editorContentBottom() const { return height - statusBarHeight() - terminalHeightPx(); }
 int Editor::explorerContentBottom() const { return height - statusBarHeight(); }
 size_t Editor::explorerVisibleEntries() const {
@@ -697,13 +718,13 @@ int Editor::visibleRows() const {
 size_t Editor::maxScroll() const { return lines.size() > size_t(visibleRows()) ? lines.size() - size_t(visibleRows()) : 0; }
 int Editor::horizontalScrollbarHeight() const { return scrollbarWidthPx(); }
 int Editor::horizontalScrollbarTop() const { return editorContentBottom() - horizontalScrollbarHeight(); }
-int Editor::horizontalScrollbarTrackLeft() const { return editorContentLeft() + textPaddingPx() * 2 + lineNumberGutterWidth(); }
+int Editor::horizontalScrollbarTrackLeft() const { return textContentLeft(); }
 int Editor::horizontalScrollbarTrackWidth() const {
-    return std::max(1, width - scrollbarWidthPx() - editorContentLeft() - textPaddingPx() * 3 - lineNumberGutterWidth());
+    return textViewportWidth();
 }
 int Editor::horizontalScrollbarThumbWidth() const {
     int trackWidth = horizontalScrollbarTrackWidth();
-    int viewportWidth = std::max(1, width - scrollbarWidthPx() - editorContentLeft() - textPaddingPx() * 3 - lineNumberGutterWidth());
+    int viewportWidth = textViewportWidth();
     int totalWidth = viewportWidth + maxHorizontalScroll();
     if (totalWidth <= viewportWidth) return trackWidth;
     return std::min(trackWidth, std::max(scaleUi(28), int(double(trackWidth) * viewportWidth / totalWidth)));
@@ -730,7 +751,7 @@ int Editor::lineNumberGutterWidth() const {
     int availableHeight = std::max(1, editorContentBottom() - editorContentTop() - textPaddingPx() - scaleUi(6));
     for (int attempt = 0; attempt < 3; ++attempt) {
         int viewportWidth = std::max(1, width - scrollbarWidthPx() - editorContentLeft() -
-                                     textPaddingPx() * 3 - gutterWidth);
+                         textPaddingPx() * 3 - gutterWidth - (lineNumbers ? scaleUi(6) : 0));
         int reservedHeight = maxLinePixelWidthCache > viewportWidth ? horizontalScrollbarHeight() : 0;
         int rows = std::max(1, (availableHeight - reservedHeight) / lineHeight);
         size_t visibleEnd = std::min(lines.size(), scroll + size_t(rows));
@@ -760,12 +781,12 @@ int Editor::maxHorizontalScroll() const {
             maxLinePixelWidthCache = std::max(maxLinePixelWidthCache, textPixelWidth(line, lines[line].size()));
         horizontalExtentDirty = false;
     }
-    int viewportWidth = std::max(1, width - scrollbarWidthPx() - editorContentLeft() - textPaddingPx() * 3 - lineNumberGutterWidth());
+    int viewportWidth = textViewportWidth();
     return std::max(0, maxLinePixelWidthCache - viewportWidth);
 }
 
 void Editor::ensureCaretHorizontallyVisible() {
-    int viewportWidth = std::max(1, width - scrollbarWidthPx() - editorContentLeft() - textPaddingPx() * 3 - lineNumberGutterWidth());
+    int viewportWidth = textViewportWidth();
     int caretX = textPixelWidth(cursorLine, cursorColumn);
     if (caretX < horizontalScroll) horizontalScroll = caretX;
     else if (caretX + caretWidth > horizontalScroll + viewportWidth)
@@ -975,7 +996,7 @@ void Editor::placeCaret(int x, int y) {
     int localRow = std::max(0, y - textTop) / lineHeight;
     cursorLine = std::min(scroll + size_t(localRow), lines.size() - 1);
     const std::string& line = lines[cursorLine];
-    float targetX = float(std::max(0, x - editorContentLeft() - textPaddingPx() * 2 - lineNumberGutterWidth()) + horizontalScroll);
+    float targetX = float(std::max(0, x - textContentLeft()) + horizontalScroll);
     float advanceX = 0;
     cursorColumn = 0;
     while (cursorColumn < line.size()) {

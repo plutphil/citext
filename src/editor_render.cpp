@@ -110,7 +110,7 @@ void Editor::draw() {
     bool blockComment = false;
     for (size_t row = 0; row < scroll && row < lines.size(); ++row)
         syntaxColors(lines[row], blockComment);
-    for (size_t row = scroll; row < lines.size() && row < scroll + size_t(visibleRows() + 1); ++row)
+    for (size_t row = scroll; row < lines.size() && row < scroll + size_t(visibleRows() + 2); ++row)
         drawLine(row, blockComment);
 
     drawScrollbar();
@@ -196,7 +196,9 @@ void Editor::drawLine(size_t row, bool& blockComment) {
     }
 #endif
     std::vector<int> colors = syntaxColors(lines[row], blockComment);
-    float x = float(editorContentLeft() + textPaddingPx() * 2 + lineNumberGutterWidth() - horizontalScroll);
+    int textLeft = textContentLeft();
+    int textRight = width - scrollbarWidthPx() - textPaddingPx();
+    float x = float(textLeft - horizontalScroll);
     size_t startLine = selectionAnchorLine, startColumn = selectionAnchorColumn;
     size_t endLine = cursorLine, endColumn = cursorColumn;
     if (startLine > endLine || (startLine == endLine && startColumn > endColumn)) {
@@ -210,38 +212,46 @@ void Editor::drawLine(size_t row, bool& blockComment) {
                         (row > startLine || (row == startLine && column >= startColumn)) &&
                         (row < endLine || (row == endLine && column < endColumn));
         if (selected) {
-            if (rendererBackend() == RendererBackend::Software) fillSoftwareRect(int(x), rowTop, std::max(1, int(advance)), lineHeight - 2,
-                                          0.20f, 0.43f, 0.68f);
+            float selectionLeft = std::max(float(textLeft), x);
+            float selectionRight = std::min(float(textRight), x + advance);
+            if (rendererBackend() == RendererBackend::Software && selectionRight > selectionLeft)
+                fillSoftwareRect(int(selectionLeft), rowTop, std::max(1, int(selectionRight - selectionLeft)), lineHeight - 2,
+                                 0.20f, 0.43f, 0.68f);
 #if EDITOR_ENABLE_OPENGL
-            else drawRect(x, float(rowTop), std::max(1.f, advance), float(lineHeight - 2),
-                          0.20f, 0.43f, 0.68f);
+            else if (selectionRight > selectionLeft)
+                drawRect(selectionLeft, float(rowTop), selectionRight - selectionLeft, float(lineHeight - 2),
+                         0.20f, 0.43f, 0.68f);
 #endif
         }
         if (ch >= 32 && ch <= 126) {
             const Glyph& glyph = glyphs[ch];
             const float x0 = x + glyph.left;
             const float y0 = baseline - glyph.top;
+            const float clippedLeft = std::max(float(textLeft), x0);
+            const float clippedRight = std::min(float(textRight), x0 + glyph.width);
 #if EDITOR_ENABLE_OPENGL
-            const float x1 = x0 + glyph.width;
+            const float x1 = clippedRight;
             const float y1 = y0 + glyph.height;
 #endif
-            if (rendererBackend() == RendererBackend::Software) {
+            if (rendererBackend() == RendererBackend::Software && clippedRight > clippedLeft) {
                 static const float syntaxRgb[][3] = {
                     {0.92f, 0.94f, 0.97f}, {0.38f, 0.72f, 1.00f}, {0.44f, 0.86f, 0.67f},
                     {1.00f, 0.77f, 0.40f}, {0.82f, 0.67f, 1.00f}, {0.48f, 0.55f, 0.63f},
                     {1.00f, 0.56f, 0.44f}
                 };
                 const float* color = syntaxRgb[std::clamp(selected ? 0 : colors[column], 0, 6)];
-                drawSoftwareGlyph(glyph, int(x0), int(y0), color[0], color[1], color[2]);
+                drawSoftwareGlyph(glyph, int(x0), int(y0), color[0], color[1], color[2], textLeft, textRight);
             }
 #if EDITOR_ENABLE_OPENGL
-            else {
+            else if (clippedRight > clippedLeft) {
+                float clippedU0 = glyph.u0 + (clippedLeft - x0) / glyph.width * (glyph.u1 - glyph.u0);
+                float clippedU1 = glyph.u0 + (clippedRight - x0) / glyph.width * (glyph.u1 - glyph.u0);
                 setSyntaxColor(selected ? 0 : colors[column]);
                 glBegin(GL_QUADS);
-                glTexCoord2f(glyph.u0, glyph.v0); glVertex2f(x0, y0);
-                glTexCoord2f(glyph.u1, glyph.v0); glVertex2f(x1, y0);
-                glTexCoord2f(glyph.u1, glyph.v1); glVertex2f(x1, y1);
-                glTexCoord2f(glyph.u0, glyph.v1); glVertex2f(x0, y1);
+                glTexCoord2f(clippedU0, glyph.v0); glVertex2f(clippedLeft, y0);
+                glTexCoord2f(clippedU1, glyph.v0); glVertex2f(x1, y0);
+                glTexCoord2f(clippedU1, glyph.v1); glVertex2f(x1, y1);
+                glTexCoord2f(clippedU0, glyph.v1); glVertex2f(clippedLeft, y1);
                 glEnd();
             }
 #endif
@@ -249,12 +259,17 @@ void Editor::drawLine(size_t row, bool& blockComment) {
         x += advance;
         if (x >= width - scrollbarWidthPx() - textPaddingPx()) break;
     }
-    if (hasSelection() && row >= startLine && row < endLine && x < width - scrollbarWidthPx() - textPaddingPx()) {
+    if (hasSelection() && row >= startLine && row < endLine && x < textRight) {
         float newlineWidth = float(fontSize) / 2.f;
-        if (rendererBackend() == RendererBackend::Software) fillSoftwareRect(int(x), rowTop, int(newlineWidth), lineHeight - 2,
-                                      0.20f, 0.43f, 0.68f);
+        float selectionLeft = std::max(float(textLeft), x);
+        float selectionRight = std::min(float(textRight), x + newlineWidth);
+        if (rendererBackend() == RendererBackend::Software && selectionRight > selectionLeft)
+            fillSoftwareRect(int(selectionLeft), rowTop, int(selectionRight - selectionLeft), lineHeight - 2,
+                             0.20f, 0.43f, 0.68f);
 #if EDITOR_ENABLE_OPENGL
-        else drawRect(x, float(rowTop), newlineWidth, float(lineHeight - 2), 0.20f, 0.43f, 0.68f);
+        else if (selectionRight > selectionLeft)
+            drawRect(selectionLeft, float(rowTop), selectionRight - selectionLeft, float(lineHeight - 2),
+                     0.20f, 0.43f, 0.68f);
 #endif
     }
     if (lineNumbers) {
@@ -293,8 +308,7 @@ void Editor::drawLine(size_t row, bool& blockComment) {
 
 void Editor::drawCaret() {
     if (cursorLine >= scroll && cursorLine < scroll + size_t(visibleRows())) {
-        float cursorX = float(editorContentLeft() + textPaddingPx() * 2 + lineNumberGutterWidth() +
-                      textPixelWidth(cursorLine, cursorColumn) - horizontalScroll);
+        float cursorX = float(textContentLeft() + textPixelWidth(cursorLine, cursorColumn) - horizontalScroll);
         float cursorY = float((cursorLine - scroll) * lineHeight + editorContentTop() + textPaddingPx());
         if (rendererBackend() == RendererBackend::Software) fillSoftwareRect(int(cursorX), int(cursorY), caretWidth, lineHeight - 2, 1.f, 1.f, 1.f);
     #if EDITOR_ENABLE_OPENGL
@@ -482,6 +496,50 @@ void Editor::drawModal() {
         return w;
     };
     auto baselineIn = [&](int top, int h) { return float(top) + float(h - uiLineHeight) / 2.f + uiAscent; };
+    if (mode == Mode::FileDialog) {
+        int left = fileDialogLeft(), top = fileDialogTop(), dialogWidth = fileDialogWidth(), dialogHeight = fileDialogHeight();
+        int sidebar = std::min(scaleUi(170), dialogWidth / 3), rowHeight = scaleUi(28);
+        int listTop = top + scaleUi(84), listBottom = top + dialogHeight - scaleUi(52);
+        auto clipped = [&](std::string value, int available) {
+            while (!value.empty() && textWidth(value) > float(available)) value.pop_back();
+            return value;
+        };
+        drawRect(float(left), float(top), float(dialogWidth), float(dialogHeight), 0.12f, 0.13f, 0.16f);
+        drawText(fileDialogFolder ? "Open folder" : "Open file", float(left + scaleUi(14)),
+                 baselineIn(top, scaleUi(40)), fg[0], fg[1], fg[2]);
+        drawRect(float(left + scaleUi(10)), float(top + scaleUi(44)), float(scaleUi(32)), float(scaleUi(30)), 0.24f, 0.29f, 0.35f);
+        drawText("..", float(left + scaleUi(17)), baselineIn(top + scaleUi(44), scaleUi(30)), fg[0], fg[1], fg[2]);
+        drawRect(float(left + scaleUi(48)), float(top + scaleUi(44)), float(std::max(1, dialogWidth - scaleUi(58))), float(scaleUi(30)), 0.05f, 0.06f, 0.08f);
+        drawText(clipped(fileDialogPath.u8string(), dialogWidth - scaleUi(72)), float(left + scaleUi(54)),
+                 baselineIn(top + scaleUi(44), scaleUi(30)), fg[0], fg[1], fg[2]);
+        drawRect(float(left + sidebar), float(listTop), float(scaleUi(1)), float(std::max(1, listBottom - listTop)), 0.3f, 0.32f, 0.36f);
+        for (size_t index = 0; index < fileDialogPlaces.size(); ++index) {
+            int rowTop = listTop + int(index) * rowHeight;
+            if (rowTop + rowHeight > listBottom) break;
+            drawText(clipped(fileDialogPlaces[index].first, sidebar - scaleUi(16)), float(left + scaleUi(8)),
+                     baselineIn(rowTop, rowHeight), fg[0], fg[1], fg[2]);
+        }
+        for (size_t index = fileDialogScroll; index < fileDialogEntries.size(); ++index) {
+            int rowTop = listTop + int(index - fileDialogScroll) * rowHeight;
+            if (rowTop + rowHeight > listBottom) break;
+            if (index == fileDialogSelected)
+                drawRect(float(left + sidebar + scaleUi(4)), float(rowTop), float(dialogWidth - sidebar - scaleUi(8)), float(rowHeight), 0.24f, 0.29f, 0.35f);
+            std::string label = (fileDialogEntries[index].directory ? "[+] " : "    ") + fileDialogEntries[index].path.filename().u8string();
+            drawText(clipped(label, dialogWidth - sidebar - scaleUi(20)), float(left + sidebar + scaleUi(10)),
+                     baselineIn(rowTop, rowHeight), fg[0], fg[1], fg[2]);
+        }
+        if (fileDialogTask.valid() || !fileDialogError.empty()) {
+            std::string status = fileDialogTask.valid() ? "Loading..." : fileDialogError;
+            drawText(clipped(status, dialogWidth - sidebar - scaleUi(20)), float(left + sidebar + scaleUi(10)),
+                     baselineIn(listTop, rowHeight), 1.f, 0.65f, 0.5f);
+        }
+        int buttonTop = top + dialogHeight - scaleUi(40);
+        drawRect(float(left + dialogWidth - scaleUi(196)), float(buttonTop), float(scaleUi(88)), float(scaleUi(30)), 0.24f, 0.26f, 0.30f);
+        drawText("Cancel", float(left + dialogWidth - scaleUi(180)), baselineIn(buttonTop, scaleUi(30)), fg[0], fg[1], fg[2]);
+        drawRect(float(left + dialogWidth - scaleUi(100)), float(buttonTop), float(scaleUi(90)), float(scaleUi(30)), 0.20f, 0.40f, 0.36f);
+        drawText(fileDialogFolder ? "Select" : "Open", float(left + dialogWidth - scaleUi(82)), baselineIn(buttonTop, scaleUi(30)), fg[0], fg[1], fg[2]);
+        return;
+    }
     if (mode == Mode::Open || mode == Mode::OpenFolder) {
         int w = std::min(scaleUi(600), width - scaleUi(40)), px = (width - w) / 2, py = menuBarHeight() + scaleUi(40);
         drawRect(float(px), float(py), float(w), float(scaleUi(96)), 0.12f, 0.13f, 0.16f);
@@ -504,14 +562,14 @@ void Editor::drawModal() {
     int closeX = px + panelWidth - scaleUi(36);
     drawRect(float(closeX), float(py + scaleUi(4)), float(closeSize), float(closeSize), 0.20f, 0.22f, 0.26f);
     drawText("X", float(closeX + scaleUi(9)), baselineIn(py + scaleUi(4), closeSize), fg[0], fg[1], fg[2]);
-    const char* names[] = {"Font size", "Tab width", "Blinking caret", "Highlight current line", "UI zoom", "UI font size", "Caret width", "Scrollbar width", "Text padding", "Line numbers", "Active renderer", "Renderer next launch"};
+    const char* names[] = {"Font size", "Tab width", "Blinking caret", "Highlight current line", "UI zoom", "UI font size", "Caret width", "Scrollbar width", "Text padding", "Line numbers", "Active renderer", "Renderer next launch", "File dialog"};
     std::string values[] = {std::to_string(fontSize), std::to_string(tabWidth), blinkEnabled ? "On" : "Off",
                             highlightLine ? "On" : "Off", std::to_string(uiZoomPercent) + "%",
                             std::to_string(uiFontSize) + " px", std::to_string(caretWidth) + " px",
                             std::to_string(scrollbarWidth) + " px", std::to_string(textPadding) + " px",
                             lineNumbers ? "On" : "Off",
                             rendererBackend() == RendererBackend::Software ? "Software" : "OpenGL",
-                            preferredSoftware ? "Software" : "OpenGL"};
+                            preferredSoftware ? "Software" : "OpenGL", internalFileDialog ? "Internal" : "Native"};
     for (int i = 0; i < kSettingsRows; ++i) {
         int top = py + scaleUi(48) + i * rowHeight;
         if (i == settingsRow)

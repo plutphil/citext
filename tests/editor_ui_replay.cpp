@@ -237,6 +237,14 @@ struct EditorTestAccess {
         size_t explorerScrollBefore = editor.explorerScroll;
         editor.handleButtonPress({10, editor.menuBarHeight() + 60, 5, false, false});
         require(editor.explorerScroll > explorerScrollBefore, "mouse wheel should scroll the explorer list");
+        editor.internalFileDialog = true;
+        editor.openFile();
+        editor.fileDialogTask.wait();
+        editor.pollFileDialog();
+        require(editor.mode == Editor::Mode::FileDialog && !editor.fileDialogEntries.empty(),
+            "internal file dialog should show workspace entries");
+        capture(editor, outputDirectory, "10-internal-dialog");
+        editor.handleModalKey(EditorKey::Escape, "");
     #ifdef _WIN32
         _putenv_s("APPDATA", hadConfig ? savedConfig.c_str() : "");
     #else

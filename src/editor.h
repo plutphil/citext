@@ -28,6 +28,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <future>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -77,6 +78,8 @@ private:
     size_t visibleTabCount() const;
     int editorContentTop() const;
     int editorContentLeft() const;
+    int textContentLeft() const;
+    int textViewportWidth() const;
     int editorContentBottom() const;
     int explorerContentBottom() const;
     int explorerWidthPx() const;
@@ -125,7 +128,8 @@ private:
     bool beginSoftwareFrame();
     void endSoftwareFrame();
     bool buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int* outAscent, int* outLineHeight);
-    void drawSoftwareGlyph(const Glyph& glyph, int x, int y, float r, float g, float b);
+    void drawSoftwareGlyph(const Glyph& glyph, int x, int y, float r, float g, float b,
+                           int clipLeft = 0, int clipRight = -1);
     void fillSoftwareRect(int x, int y, int w, int h, float r, float g, float b, float alpha = 1.f);
     bool ensureSoftwareImage();
     void presentSoftware(int x = 0, int y = 0, int w = 0, int h = 0);
@@ -164,6 +168,16 @@ private:
     bool handleModalKey(EditorKey key, const std::string& text);
     void adjustSetting(int row, int delta);
     void drawModal();
+    void startFileDialog(bool folder);
+    void navigateFileDialog(const std::filesystem::path& path);
+    void pollFileDialog();
+    void activateFileDialogEntry(size_t index);
+    void acceptFileDialog();
+    int fileDialogLeft() const;
+    int fileDialogTop() const;
+    int fileDialogWidth() const;
+    int fileDialogHeight() const;
+    int fileDialogRows() const;
     void loadPreferences(bool backendExplicit, bool restoreLastFile);
     void savePreferences() const;
 
@@ -180,6 +194,21 @@ private:
         std::filesystem::path path;
         int depth = 0;
         bool directory = false;
+    };
+
+    struct FileDialogEntry {
+        std::filesystem::path path;
+        bool directory = false;
+    };
+    struct FileDialogResult {
+        std::filesystem::path path;
+        std::vector<FileDialogEntry> entries;
+        std::vector<std::pair<std::string, std::filesystem::path>> places;
+        std::vector<ExplorerItem> explorerEntries;
+        std::vector<std::string> lines;
+        std::string error;
+        bool accepted = false;
+        bool folder = false;
     };
 
 #ifdef _WIN32
@@ -271,10 +300,19 @@ private:
 #endif
     int partialRedrawLine = -1;
     bool firstPaintLogged = false, caretVisible = true;
-    enum class Mode { Normal, Open, Settings, OpenFolder } mode = Mode::Normal;
+    enum class Mode { Normal, Open, Settings, OpenFolder, FileDialog } mode = Mode::Normal;
     std::string promptText, promptError;
     int settingsRow = 0, tabWidth = 4;
     bool blinkEnabled = true, highlightLine = true, lineNumbers = false, preferredSoftware = false;
-    static constexpr int kPanelWidth = 400, kPanelHeight = 500, kSettingsRowHeight = 36, kSettingsRows = 12;
+    static constexpr int kPanelWidth = 400, kPanelHeight = 536, kSettingsRowHeight = 36, kSettingsRows = 13;
+    bool internalFileDialog = false;
+    bool fileDialogFolder = false;
+    std::filesystem::path fileDialogPath, fileDialogPending;
+    std::vector<FileDialogEntry> fileDialogEntries;
+    std::vector<std::pair<std::string, std::filesystem::path>> fileDialogPlaces;
+    std::vector<std::string> recentLocations;
+    std::future<FileDialogResult> fileDialogTask;
+    size_t fileDialogSelected = 0, fileDialogScroll = 0;
+    std::string fileDialogError;
     static constexpr int kExplorerWidth = 220, kTerminalHeight = 180, kTabBarHeight = 32;
 };
