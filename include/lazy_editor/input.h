@@ -9,16 +9,16 @@ enum class EditorKey : unsigned int {
     Enter = 13,
     Escape = 27,
     Space = 32,
-    Home = 0x24,
-    Left = 0x25,
-    Up = 0x26,
-    Right = 0x27,
-    Down = 0x28,
-    End = 0x23,
-    Delete = 0x2e,
-    Add = 0x6b,
-    Subtract = 0x6d,
-    Numpad0 = 0x60
+    Home = 0x100,
+    Left,
+    Up,
+    Right,
+    Down,
+    End,
+    Delete,
+    Add,
+    Subtract,
+    Numpad0
 };
 
 struct EditorKeyEvent {

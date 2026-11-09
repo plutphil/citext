@@ -1,11 +1,14 @@
 #include "editor.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
+#include <chrono>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 static void require(bool condition, const char* message) {
@@ -100,6 +103,128 @@ struct EditorTestAccess {
     static int width(const Editor& editor) { return editor.width; }
     static int height(const Editor& editor) { return editor.height; }
     static void stopCaretBlink(Editor& editor) { editor.blinkEnabled = false; }
+    static void verifyFallbackPixels(Editor& editor) {
+        const Glyph& fallback = editor.uiGlyphs[127];
+        require(fallback.width > 0 && fallback.height > 0, "fallback should have a visible bitmap");
+        editor.drawText(std::string("\x80\xff", 2), 20.f, 40.f, 1.f, 0.f, 0.f);
+        editor.drawText(std::string("\x7f", 1), float(20 + 2 * fallback.advance), 40.f, 0.f, 1.f, 0.f);
+        for (int glyphY = 0; glyphY < fallback.height; ++glyphY) {
+            for (int glyphX = 0; glyphX < 3 * fallback.advance; ++glyphX) {
+                unsigned int expected = glyphX < 2 * fallback.advance ? 0xff0000u : 0x00ff00u;
+                require(editor.softwarePixels[size_t(40 - fallback.top + glyphY) * editor.width + 20 + glyphX] == expected,
+                    "unknown glyphs should be solid blocks in the requested foreground color with cell spacing");
+            }
+        }
+        const auto savedLines = editor.lines;
+        editor.lines = {std::string("// \x80", 4)};
+        bool blockComment = false;
+        editor.drawLine(0, blockComment);
+        int blockX = editor.textContentLeft();
+        for (unsigned char character : std::string("// ")) blockX += editor.glyphs[character].advance;
+        const Glyph& documentFallback = editor.glyphs[127];
+        require(editor.softwarePixels[size_t(editor.editorContentTop() + editor.textPaddingPx() + editor.ascent -
+            documentFallback.top) * editor.width + blockX] == 0x7a8ca0u,
+            "unknown document glyph should retain its syntax foreground color");
+        editor.lines = savedLines;
+    }
+#ifndef _WIN32
+    static bool waitForTerminalText(Editor& editor, const std::string& expected) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            editor.pollTerminalOutput();
+            for (const std::string& line : editor.terminalOutput)
+                if (line.find(expected) != std::string::npos) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    }
+
+    static bool waitForTerminalLine(Editor& editor, const std::string& expected) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            editor.pollTerminalOutput();
+            for (const std::string& line : editor.terminalOutput)
+                if (line == expected) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    }
+
+    static bool waitForTerminalCurrentText(Editor& editor, const std::string& expected) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            editor.pollTerminalOutput();
+            if (editor.terminalCurrentLine.find(expected) != std::string::npos) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    }
+
+    static bool waitForTerminalScreenMode(Editor& editor, bool enabled) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            editor.pollTerminalOutput();
+            if (editor.terminalScreenMode == enabled) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    }
+
+    static void terminalShortcut(Editor& editor, char key) {
+        EditorKeyEvent event{};
+        event.key = static_cast<EditorKey>(key);
+        event.control = true;
+        event.shift = true;
+        require(editor.handleKey(event), "terminal clipboard shortcut should be handled");
+    }
+
+    static void sendTerminalTab(Editor& editor) {
+        EditorKeyEvent event{};
+        event.key = EditorKey::Tab;
+        require(editor.handleKey(event), "terminal Tab key should reach Bash");
+    }
+
+    static bool pumpClipboard(Editor& editor) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            bool received = false;
+            while (XPending(editor.display)) {
+                XEvent event{};
+                XNextEvent(editor.display, &event);
+                if (event.type == SelectionRequest || event.type == SelectionNotify) {
+                    editor.handleSelectionEvent(event);
+                    if (event.type == SelectionNotify) received = true;
+                }
+            }
+            editor.pollTerminalOutput();
+            if (received && !editor.awaitingClipboard) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    }
+#endif
+
+#ifndef _WIN32
+    static void smokeTerminal(const char* inputPath, const std::filesystem::path& outputDirectory, const char* command) {
+        const std::string testConfig = (outputDirectory / "preferences").string();
+        setenv("XDG_CONFIG_HOME", testConfig.c_str(), 1);
+        Editor editor(inputPath, true, false);
+        require(editor.initializeWindow(), "terminal smoke window should initialize");
+        render(editor);
+        editor.terminalHeight = 500;
+        editor.resizeTerminal();
+        editor.terminalFocused = true;
+        editor.writeTerminalInput(std::string(command) + "\n");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (std::chrono::steady_clock::now() < deadline) {
+            editor.pollTerminalOutput();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        require(editor.terminalScreenMode, "interactive CLI should use cursor-addressed output");
+        capture(editor, outputDirectory, "terminal-smoke");
+        editor.writeTerminalInput("\003\003");
+    }
+#endif
 
     static int replay(const char* inputPath, const std::filesystem::path& outputDirectory) {
         const char* previousConfig = std::getenv(
@@ -119,12 +244,24 @@ struct EditorTestAccess {
     #endif
         Editor editor(inputPath, true, false);
         require(editor.initializeWindow(), "test editor window should initialize");
+    #ifndef _WIN32
+        require(editor.terminalMasterFd >= 0, "visible terminal should start Bash without keyboard input");
+        auto startupDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (editor.terminalCurrentLine.empty() && editor.terminalOutput.empty() &&
+               std::chrono::steady_clock::now() < startupDeadline) {
+            editor.pollTerminalOutput();
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        require(!editor.terminalCurrentLine.empty() || !editor.terminalOutput.empty(),
+            "Bash should produce startup output before any keyboard input");
+    #endif
         stopCaretBlink(editor);
         editor.lineNumbers = false;
         editor.lines.emplace_back(240, 'W');
         require(editor.explorerVisible && editor.terminalVisible, "explorer and terminal should be visible initially");
         require(horizontalScroll(editor) == 0, "horizontal scroll should start at zero");
         capture(editor, outputDirectory, "00-initial");
+        verifyFallbackPixels(editor);
 
         sendText(editor, "UI replay\n");
         require(editor.lines[0].rfind("UI replay", 0) == 0, "simulated typing should edit the document");
@@ -142,16 +279,34 @@ struct EditorTestAccess {
 
         click(editor, 82, 14);
         click(editor, 82, menuBarHeight(editor) + 7 * menuItemHeight(editor) + 8);
+        require(editor.lineWrap, "clicking Line wrap should enable wrapping");
+        size_t longLine = editor.lines.size() - 1;
+        require(editor.visualRowCount(longLine) > 1, "long source lines should occupy multiple wrapped rows");
+        require(editor.maxHorizontalScroll() == 0, "wrapped lines should not use horizontal scrolling");
+        editor.cursorLine = longLine;
+        editor.cursorColumn = editor.lines[longLine].size();
+        size_t lastWrappedRow = editor.visualRowForPosition(editor.cursorLine, editor.cursorColumn);
+        EditorKeyEvent up{};
+        up.key = EditorKey::Up;
+        require(editor.handleKey(up), "Up should move the editor caret");
+        require(editor.visualRowForPosition(editor.cursorLine, editor.cursorColumn) + 1 == lastWrappedRow,
+            "Up should move between wrapped rows");
+        capture(editor, outputDirectory, "03-line-wrap");
+        click(editor, 82, 14);
+        click(editor, 82, menuBarHeight(editor) + 7 * menuItemHeight(editor) + 8);
+
+        click(editor, 82, 14);
+        click(editor, 82, menuBarHeight(editor) + 8 * menuItemHeight(editor) + 8);
         require(!editor.explorerVisible, "View menu should hide the file explorer");
         capture(editor, outputDirectory, "04-explorer-hidden");
         click(editor, 82, 14);
-        click(editor, 82, menuBarHeight(editor) + 8 * menuItemHeight(editor) + 8);
+        click(editor, 82, menuBarHeight(editor) + 9 * menuItemHeight(editor) + 8);
         require(!editor.terminalVisible, "View menu should hide the terminal");
         capture(editor, outputDirectory, "05-terminal-hidden");
         click(editor, 82, 14);
-        click(editor, 82, menuBarHeight(editor) + 7 * menuItemHeight(editor) + 8);
-        click(editor, 82, 14);
         click(editor, 82, menuBarHeight(editor) + 8 * menuItemHeight(editor) + 8);
+        click(editor, 82, 14);
+        click(editor, 82, menuBarHeight(editor) + 9 * menuItemHeight(editor) + 8);
         require(editor.explorerVisible && editor.terminalVisible, "View menu should restore both panes");
 
         int oldExplorerWidth = editor.explorerWidthPx();
@@ -170,10 +325,128 @@ struct EditorTestAccess {
 
         click(editor, width(editor) / 2, EditorTestAccess::height(editor) - 30 - 90);
         EditorTestAccess::sendText(editor, "echo terminal-test\n");
+    #ifdef _WIN32
         bool terminalOutputFound = false;
         for (const std::string& line : editor.terminalOutput)
             if (line.find("terminal-test") != std::string::npos) terminalOutputFound = true;
         require(terminalOutputFound, "terminal should execute a command and capture its output");
+    #else
+        require(waitForTerminalText(editor, "terminal-test"), "interactive Bash should run a command and capture its output");
+        EditorTestAccess::sendText(editor, "cd /tmp\npwd\n");
+        require(waitForTerminalText(editor, "/tmp"), "interactive Bash should preserve its working directory between commands");
+        EditorTestAccess::sendText(editor, "read -p 'answer: ' value\n");
+        require(waitForTerminalCurrentText(editor, "answer: "), "interactive Bash should display its read prompt");
+        EditorTestAccess::sendText(editor, "hello\nprintf '%s\\n' \"$value\"\n");
+        require(waitForTerminalLine(editor, "hello"), "interactive Bash should accept input while a command is waiting");
+        EditorTestAccess::sendText(editor, "printf 'old\\rnew\\n'\n");
+        require(waitForTerminalLine(editor, "new"), "carriage-return redraw should preserve only the rewritten terminal line");
+        require(std::find(editor.terminalOutput.begin(), editor.terminalOutput.end(), "old") == editor.terminalOutput.end(),
+            "carriage return should overwrite a line instead of committing stale output");
+        EditorTestAccess::sendText(editor, "printf '\\033[31mcolor-probe\\033[0m\\n'\n");
+        require(waitForTerminalLine(editor, "color-probe"), "terminal should display ANSI-colored output");
+        bool ansiRedFound = false;
+        for (size_t lineIndex = 0; lineIndex < editor.terminalOutput.size(); ++lineIndex) {
+            if (editor.terminalOutput[lineIndex] == "color-probe" && lineIndex < editor.terminalOutputColors.size() &&
+                !editor.terminalOutputColors[lineIndex].empty() && editor.terminalOutputColors[lineIndex][0] == 1)
+                ansiRedFound = true;
+        }
+        require(ansiRedFound, "ANSI SGR red should be retained for terminal rendering");
+        EditorTestAccess::sendText(editor, "printf '\\033[Kreadline-erase-probe\\n'\n");
+        require(waitForTerminalLine(editor, "readline-erase-probe"), "terminal should retain output around line-erase escapes");
+        require(!editor.terminalScreenMode, "a line erase escape alone should not enter TUI screen mode");
+        EditorTestAccess::sendText(editor, "printf '\\033[?1049h\\033[2J\\033[3;5H\\033[32mTUI-probe\\033[0m\\033[?25l'\n");
+        require(waitForTerminalScreenMode(editor, true), "alternate-screen escape should activate TUI screen mode");
+        require(waitForTerminalText(editor, "TUI-probe"), "TUI screen should render cursor-addressed output");
+        require(!editor.terminalCursorVisible, "TUI cursor visibility escape should be applied");
+        require(editor.terminalScreen[2].substr(0, 4) == U"    " &&
+            editor.terminalScreen[2].find(U"TUI-probe") == 4,
+            "TUI output should be written to the screen buffer");
+        require(editor.terminalScreenColors[2][4] == 2,
+            "TUI ANSI color should be retained in screen state");
+        int initialScreenRows = editor.terminalScreenRows;
+        editor.terminalHeight += 24;
+        editor.resizeTerminal();
+        require(editor.terminalScreenRows == editor.terminalVisibleRows() &&
+            editor.terminalScreenRows >= initialScreenRows,
+            "TUI screen rows should follow terminal pane resizing");
+        editor.terminalFocused = true;
+        EditorTestAccess::sendText(editor, "printf '\\033[?25h\\033[?1049l'\n");
+        require(waitForTerminalScreenMode(editor, false), "alternate-screen exit should restore shell output mode");
+        const auto completionDirectory = outputDirectory / "bash-completion";
+        std::filesystem::create_directories(completionDirectory);
+        { std::ofstream output(completionDirectory / "completion-probe-file"); output << "completion-marker\n"; }
+        EditorTestAccess::sendText(editor, "cd " + completionDirectory.string() + "\ncat completion-probe-");
+        EditorTestAccess::sendTerminalTab(editor);
+        EditorTestAccess::sendText(editor, "\n");
+        require(waitForTerminalText(editor, "completion-marker"), "Bash Tab should complete a filename in the workspace terminal");
+        editor.terminalOutput = {"copy me"};
+        editor.terminalOutputColors.clear();
+        int terminalTextY = editor.editorContentBottom() + editor.scaleUi(34);
+        int terminalTextX = editor.editorContentLeft() + editor.scaleUi(12);
+        editor.handleButtonPress({terminalTextX, terminalTextY, 1, false, false});
+        int selectedWidth = 0;
+        for (size_t column = 0; column < 4; ++column)
+            selectedWidth += editor.uiGlyphs[static_cast<unsigned char>("copy me"[column])].advance;
+        editor.handlePointerMove(terminalTextX + selectedWidth, terminalTextY);
+        editor.cancelPointerDrag();
+        EditorTestAccess::terminalShortcut(editor, 'C');
+        require(editor.clipboardText == "copy", "Ctrl+Shift+C should copy selected terminal text");
+        editor.clipboardText = "echo paste-ok\n";
+        editor.publishClipboardText();
+        EditorTestAccess::terminalShortcut(editor, 'V');
+        require(EditorTestAccess::pumpClipboard(editor), "Ctrl+Shift+V should receive clipboard text");
+        require(waitForTerminalText(editor, "paste-ok"), "pasted terminal text should reach Bash");
+        editor.terminalOutput.clear();
+        for (int line = 0; line < 80; ++line)
+            editor.terminalOutput.push_back("terminal scroll line " + std::to_string(line));
+        int originalUiFontSize = editor.uiFontSize;
+        editor.handleButtonPress({terminalTextX, terminalTextY, 4, true, false});
+        require(editor.uiFontSize > originalUiFontSize, "Ctrl+wheel over terminal should zoom terminal text");
+        require(editor.maxTerminalScroll() > 0, "long terminal output should have a scrollbar");
+        int trackX = editor.width - editor.scrollbarWidthPx() + editor.scaleUi(8);
+        int trackTop = editor.terminalOutputTop();
+        editor.handleButtonPress({trackX, trackTop + 1, 1, false, false});
+        editor.handlePointerMove(trackX, editor.terminalOutputBottom() - 2);
+        editor.cancelPointerDrag();
+        require(editor.terminalScroll > 0, "terminal scrollbar thumb should drag through output");
+
+        int tuiOriginalExplorerWidth = editor.explorerWidthPx();
+        int tuiOriginalTerminalHeight = editor.terminalHeightPx();
+        editor.terminalFocused = true;
+        EditorTestAccess::sendText(editor, "printf '\\033[?1049h\\033[2J'\n");
+        require(waitForTerminalScreenMode(editor, true), "alternate screen should reactivate for split resizing");
+        int previousScreenColumns = editor.terminalScreenColumns;
+        int tuiExplorerSplitY = editor.editorContentTop() + 12;
+        editor.handleButtonPress({editor.explorerWidthPx(), tuiExplorerSplitY, 1, false, false});
+        editor.handlePointerMove(editor.width * 3 / 4, tuiExplorerSplitY);
+        editor.cancelPointerDrag();
+        require(editor.explorerWidthPx() > editor.width / 2,
+            "explorer split should expand beyond half the window");
+        require(editor.terminalScreenColumns < previousScreenColumns,
+            "TUI columns should follow the terminal width after expanding the explorer");
+        int previousScreenRows = editor.terminalScreenRows;
+        int tuiTerminalSplitY = editor.editorContentBottom();
+        editor.handleButtonPress({editor.editorContentLeft() + 80, tuiTerminalSplitY, 1, false, false});
+        editor.handlePointerMove(editor.editorContentLeft() + 80,
+            editor.explorerContentBottom() - editor.height * 3 / 4);
+        editor.cancelPointerDrag();
+        require(editor.terminalHeightPx() > editor.height / 2,
+            "terminal split should expand beyond half the window");
+        require(editor.terminalScreenRows == editor.terminalVisibleRows() &&
+            editor.terminalScreenRows >= previousScreenRows,
+            "TUI screen rows should follow terminal pane resizing");
+        editor.handleButtonPress({editor.explorerWidthPx(), tuiExplorerSplitY, 1, false, false});
+        editor.handlePointerMove(tuiOriginalExplorerWidth, tuiExplorerSplitY);
+        editor.cancelPointerDrag();
+        int restoreTerminalSplitY = editor.editorContentBottom();
+        editor.handleButtonPress({editor.editorContentLeft() + 80, restoreTerminalSplitY, 1, false, false});
+        editor.handlePointerMove(editor.editorContentLeft() + 80,
+            editor.explorerContentBottom() - tuiOriginalTerminalHeight);
+        editor.cancelPointerDrag();
+        editor.terminalFocused = true;
+        EditorTestAccess::sendText(editor, "printf '\\033[?1049l'\n");
+        require(waitForTerminalScreenMode(editor, false), "alternate screen should exit after split resizing");
+    #endif
 
         movePointer(editor, width(editor) / 2, height(editor) / 2);
         wheel(editor, 5, false);
@@ -305,6 +578,13 @@ int main(int argc, char** argv) {
     require(argc == 3, "usage: editor_ui_replay <input-file> <output-directory>");
     std::filesystem::path outputDirectory = std::filesystem::u8path(argv[2]);
     std::filesystem::create_directories(outputDirectory);
+#ifndef _WIN32
+    if (const char* command = std::getenv("CITETEXT_TERMINAL_SMOKE_COMMAND")) {
+        EditorTestAccess::smokeTerminal(argv[1], outputDirectory, command);
+        std::cout << "Terminal CLI smoke capture passed.\n";
+        return 0;
+    }
+#endif
     EditorTestAccess::replay(argv[1], outputDirectory);
 
     std::cout << "UI replay passed: workspace tree, pane resizing, tabs, gutter sizing, terminal input, and scrolling.\n";

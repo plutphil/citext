@@ -15,9 +15,6 @@
 #include <unordered_set>
 
 bool Editor::buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int* outAscent, int* outLineHeight) {
-#if !EDITOR_ENABLE_OPENGL
-    (void)uiFont;
-#endif
     FT_Library library = nullptr;
     FT_Face face = nullptr;
     if (FT_Init_FreeType(&library)) return false;
@@ -48,6 +45,9 @@ bool Editor::buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int*
     }
 
     if (outAscent) *outAscent = int(face->size->metrics.ascender >> 6);
+#ifndef _WIN32
+    if (uiFont) terminalGlyphs.clear();
+#endif
     if (outLineHeight) *outLineHeight = std::max(pixelSize + 2, int(face->size->metrics.height >> 6));
     const int cellWidth = pixelSize + 4;
     const int cellHeight = pixelSize + 4;
@@ -57,8 +57,8 @@ bool Editor::buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int*
     const int atlasHeight = rows * cellHeight;
     std::vector<unsigned char> pixels(size_t(atlasWidth) * atlasHeight, 0);
 
-    for (int code = 32; code <= 126; ++code) {
-        if (FT_Load_Char(face, code, FT_LOAD_RENDER)) continue;
+    for (int code = 32; code <= 127; ++code) {
+        if (code != 127 && FT_Load_Char(face, code, FT_LOAD_RENDER)) continue;
         const FT_GlyphSlot slot = face->glyph;
         const int index = code - 32;
         const int cellX = (index % columns) * cellWidth;
@@ -69,10 +69,19 @@ bool Editor::buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int*
         glyph.left = slot->bitmap_left;
         glyph.top = slot->bitmap_top;
         glyph.advance = int(slot->advance.x >> 6);
+        if (code == 127) {
+            glyph.width = uiFont ? glyphCache['W'].advance : std::max(1, pixelSize / 2);
+            glyph.height = pixelSize;
+            glyph.left = 0;
+            glyph.top = int(face->size->metrics.ascender >> 6);
+            glyph.advance = glyph.width;
+        }
         glyph.coverage.resize(size_t(glyph.width) * glyph.height);
         for (int y = 0; y < glyph.height; ++y) {
-            const unsigned char* src = slot->bitmap.buffer + y * slot->bitmap.pitch;
-            std::memcpy(&glyph.coverage[size_t(y) * glyph.width], src, glyph.width);
+            unsigned char* coverage = &glyph.coverage[size_t(y) * glyph.width];
+            if (code == 127) std::memset(coverage, 255, glyph.width);
+            else std::memcpy(coverage, slot->bitmap.buffer + y * slot->bitmap.pitch, glyph.width);
+            const unsigned char* src = coverage;
             std::memcpy(&pixels[size_t(cellY + y) * atlasWidth + cellX], src, glyph.width);
         }
         glyph.u0 = float(cellX) / atlasWidth;
@@ -103,15 +112,99 @@ bool Editor::buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int*
 #endif
 }
 
+#ifndef _WIN32
+void Editor::drawTerminalGlyph(char32_t character, int x, int baseline, float red, float green, float blue) {
+    const Glyph* glyph = nullptr;
+    if (character < 128) glyph = &uiGlyphs[character];
+    else {
+        auto found = terminalGlyphs.find(character);
+        if (found == terminalGlyphs.end()) {
+            Glyph loaded = uiGlyphs[127];
+            FT_Library library = nullptr;
+            FT_Face face = nullptr;
+            if (FT_Init_FreeType(&library) == 0) {
+                if (FT_New_Face(library, "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 0, &face) != 0)
+                    FT_New_Face(library, "/usr/share/fonts/TTF/DejaVuSansMono.ttf", 0, &face);
+                if (face && FT_Set_Pixel_Sizes(face, 0, uiFontSize) == 0 && FT_Get_Char_Index(face, character) &&
+                    FT_Load_Char(face, character, FT_LOAD_RENDER) == 0) {
+                    const auto slot = face->glyph;
+                    loaded.width = int(slot->bitmap.width);
+                    loaded.height = int(slot->bitmap.rows);
+                    loaded.left = slot->bitmap_left;
+                    loaded.top = slot->bitmap_top;
+                    loaded.coverage.resize(size_t(loaded.width) * loaded.height);
+                    for (int row = 0; row < loaded.height; ++row)
+                        std::memcpy(loaded.coverage.data() + size_t(row) * loaded.width,
+                            slot->bitmap.buffer + row * slot->bitmap.pitch, loaded.width);
+                }
+                if (face) FT_Done_Face(face);
+                FT_Done_FreeType(library);
+            }
+            found = terminalGlyphs.emplace(character, std::move(loaded)).first;
+        }
+        glyph = &found->second;
+    }
+    if (rendererBackend() == RendererBackend::Software) {
+        drawSoftwareGlyph(*glyph, x + glyph->left, baseline - glyph->top, red, green, blue);
+    }
+#if EDITOR_ENABLE_OPENGL
+    else {
+        glDisable(GL_TEXTURE_2D);
+        glBegin(GL_QUADS);
+        for (int row = 0; row < glyph->height; ++row) {
+            for (int column = 0; column < glyph->width; ++column) {
+                const unsigned char alpha = glyph->coverage[size_t(row) * glyph->width + column];
+                if (!alpha) continue;
+                glColor4f(red, green, blue, alpha / 255.f);
+                const int pixelX = x + glyph->left + column;
+                const int pixelY = baseline - glyph->top + row;
+                glVertex2i(pixelX, pixelY);
+                glVertex2i(pixelX + 1, pixelY);
+                glVertex2i(pixelX + 1, pixelY + 1);
+                glVertex2i(pixelX, pixelY + 1);
+            }
+        }
+        glEnd();
+        glEnable(GL_TEXTURE_2D);
+    }
+#endif
+}
+#endif
+
 void Editor::draw() {
     const bool measureSoftwareFrame = rendererBackend() == RendererBackend::Software && benchmarkTimings;
     const auto softwareDrawStart = measureSoftwareFrame ? Clock::now() : Clock::time_point{};
     if (!beginRendererFrame()) return;
+    scroll = std::min(scroll, maxScroll());
     bool blockComment = false;
-    for (size_t row = 0; row < scroll && row < lines.size(); ++row)
-        syntaxColors(lines[row], blockComment);
-    for (size_t row = scroll; row < lines.size() && row < scroll + size_t(visibleRows() + 2); ++row)
-        drawLine(row, blockComment);
+    if (!lineWrap) {
+        for (size_t row = 0; row < scroll && row < lines.size(); ++row)
+            syntaxColors(lines[row], blockComment);
+        for (size_t row = scroll; row < lines.size() && row < scroll + size_t(visibleRows() + 2); ++row)
+            drawLine(row, blockComment);
+    } else if (!lines.empty()) {
+        auto first = visualRowPosition(scroll);
+        for (size_t row = 0; row < first.first; ++row) syntaxColors(lines[row], blockComment);
+        size_t activeLine = first.first;
+        bool lineStartBlockComment = blockComment;
+        size_t visualEnd = std::min(totalVisualRows(), scroll + size_t(visibleRows() + 2));
+        for (size_t visualRow = scroll; visualRow < visualEnd; ++visualRow) {
+            auto position = visualRowPosition(visualRow);
+            if (position.first != activeLine) {
+                blockComment = lineStartBlockComment;
+                syntaxColors(lines[activeLine], blockComment);
+                for (size_t row = activeLine + 1; row < position.first; ++row)
+                    syntaxColors(lines[row], blockComment);
+                activeLine = position.first;
+                lineStartBlockComment = blockComment;
+            }
+            size_t endColumn = wrappedSegmentEnd(position.first, position.second);
+            bool segmentBlockComment = lineStartBlockComment;
+            drawLine(position.first, segmentBlockComment, visualRow, position.second, endColumn,
+                     position.second == 0);
+            if (endColumn >= lines[position.first].size()) lineStartBlockComment = segmentBlockComment;
+        }
+    }
 
     drawScrollbar();
     drawStatusBar();
@@ -141,7 +234,13 @@ void Editor::draw() {
 }
 
 void Editor::drawCaretLine() {
-    if (mode != Mode::Normal || menuOpen >= 0 || cursorLine < scroll || cursorLine >= scroll + size_t(visibleRows())) return;
+    if (mode != Mode::Normal || menuOpen >= 0) return;
+    if (lineWrap) {
+        dirty = true;
+        renderIfDirty();
+        return;
+    }
+    if (cursorLine < scroll || cursorLine >= scroll + size_t(visibleRows())) return;
     if (explorerVisible || terminalVisible) {
         dirty = true;
         renderIfDirty();
@@ -183,12 +282,16 @@ void Editor::drawCaretLine() {
     renderIfDirty();
 }
 
-void Editor::drawLine(size_t row, bool& blockComment) {
-    if (row == cursorLine && highlightLine && menuOpen < 0)
-        drawRect(float(editorContentLeft()), float(editorContentTop() + textPaddingPx() + (row - scroll) * lineHeight),
+void Editor::drawLine(size_t row, bool& blockComment, size_t visualRow, size_t segmentStartColumn,
+                      size_t segmentEndColumn, bool firstVisualRow) {
+    bool wrappedDraw = visualRow != static_cast<size_t>(-1);
+    size_t displayRow = wrappedDraw ? visualRow : row;
+    if (row == cursorLine && highlightLine && menuOpen < 0 &&
+        (!wrappedDraw || visualRowForPosition(cursorLine, cursorColumn) == visualRow))
+        drawRect(float(editorContentLeft()), float(editorContentTop() + textPaddingPx() + (displayRow - scroll) * lineHeight),
                float(width - scrollbarWidthPx() - editorContentLeft()), float(lineHeight), 0.13f, 0.13f, 0.13f);
-    float baseline = float((row - scroll) * lineHeight + editorContentTop() + ascent + textPaddingPx());
-    int rowTop = editorContentTop() + textPaddingPx() + int(row - scroll) * lineHeight;
+    float baseline = float((displayRow - scroll) * lineHeight + editorContentTop() + ascent + textPaddingPx());
+    int rowTop = editorContentTop() + textPaddingPx() + int(displayRow - scroll) * lineHeight;
 #if EDITOR_ENABLE_OPENGL
     if (rendererBackend() == RendererBackend::OpenGL) {
         glEnable(GL_TEXTURE_2D);
@@ -198,14 +301,15 @@ void Editor::drawLine(size_t row, bool& blockComment) {
     std::vector<int> colors = syntaxColors(lines[row], blockComment);
     int textLeft = textContentLeft();
     int textRight = width - scrollbarWidthPx() - textPaddingPx();
-    float x = float(textLeft - horizontalScroll);
+    float x = float(textLeft - (wrappedDraw ? 0 : horizontalScroll));
     size_t startLine = selectionAnchorLine, startColumn = selectionAnchorColumn;
     size_t endLine = cursorLine, endColumn = cursorColumn;
     if (startLine > endLine || (startLine == endLine && startColumn > endColumn)) {
         std::swap(startLine, endLine);
         std::swap(startColumn, endColumn);
     }
-    for (size_t column = 0; column < lines[row].size(); ++column) {
+    segmentEndColumn = std::min(segmentEndColumn, lines[row].size());
+    for (size_t column = segmentStartColumn; column < segmentEndColumn; ++column) {
         unsigned char ch = static_cast<unsigned char>(lines[row][column]);
         float advance = ch >= 32 && ch <= 126 ? float(glyphs[ch].advance) : float(fontSize) / 2.f;
         bool selected = hasSelection() &&
@@ -223,8 +327,8 @@ void Editor::drawLine(size_t row, bool& blockComment) {
                          0.20f, 0.43f, 0.68f);
 #endif
         }
-        if (ch >= 32 && ch <= 126) {
-            const Glyph& glyph = glyphs[ch];
+        if (ch >= 32) {
+            const Glyph& glyph = glyphs[std::min<int>(ch, 127)];
             const float x0 = x + glyph.left;
             const float y0 = baseline - glyph.top;
             const float clippedLeft = std::max(float(textLeft), x0);
@@ -259,7 +363,8 @@ void Editor::drawLine(size_t row, bool& blockComment) {
         x += advance;
         if (x >= width - scrollbarWidthPx() - textPaddingPx()) break;
     }
-    if (hasSelection() && row >= startLine && row < endLine && x < textRight) {
+    if (hasSelection() && row >= startLine && row < endLine && x < textRight &&
+        (!wrappedDraw || segmentEndColumn == lines[row].size())) {
         float newlineWidth = float(fontSize) / 2.f;
         float selectionLeft = std::max(float(textLeft), x);
         float selectionRight = std::min(float(textRight), x + newlineWidth);
@@ -272,7 +377,7 @@ void Editor::drawLine(size_t row, bool& blockComment) {
                      0.20f, 0.43f, 0.68f);
 #endif
     }
-    if (lineNumbers) {
+    if (lineNumbers && firstVisualRow) {
         int gutterRight = editorContentLeft() + textPaddingPx() * 2 + lineNumberGutterWidth();
         drawRect(float(editorContentLeft()), float(rowTop),
              float(textPaddingPx() * 2 + lineNumberGutterWidth() + scaleUi(6)), float(lineHeight),
@@ -307,9 +412,13 @@ void Editor::drawLine(size_t row, bool& blockComment) {
 }
 
 void Editor::drawCaret() {
-    if (cursorLine >= scroll && cursorLine < scroll + size_t(visibleRows())) {
-        float cursorX = float(textContentLeft() + textPixelWidth(cursorLine, cursorColumn) - horizontalScroll);
-        float cursorY = float((cursorLine - scroll) * lineHeight + editorContentTop() + textPaddingPx());
+    size_t cursorVisualRow = visualRowForPosition(cursorLine, cursorColumn);
+    if (cursorVisualRow >= scroll && cursorVisualRow < scroll + size_t(visibleRows())) {
+        auto visualPosition = visualRowPosition(cursorVisualRow);
+        int segmentX = lineWrap ? textPixelWidth(cursorLine, cursorColumn) - textPixelWidth(cursorLine, visualPosition.second)
+                                : textPixelWidth(cursorLine, cursorColumn) - horizontalScroll;
+        float cursorX = float(textContentLeft() + segmentX);
+        float cursorY = float((cursorVisualRow - scroll) * lineHeight + editorContentTop() + textPaddingPx());
         if (rendererBackend() == RendererBackend::Software) fillSoftwareRect(int(cursorX), int(cursorY), caretWidth, lineHeight - 2, 1.f, 1.f, 1.f);
     #if EDITOR_ENABLE_OPENGL
         else {
@@ -425,8 +534,8 @@ void Editor::drawText(const std::string& text, float x, float baseline, float r,
     int penX = int(std::lround(x));
     int baselineY = int(std::lround(baseline));
     for (unsigned char ch : text) {
-        if (ch >= 32 && ch <= 126) {
-            const Glyph& glyph = uiGlyphs[ch];
+        if (ch >= 32) {
+            const Glyph& glyph = uiGlyphs[std::min<int>(ch, 127)];
             int x0 = penX + glyph.left, y0 = baselineY - glyph.top;
             drawSoftwareGlyph(glyph, x0, y0, r, g, b);
             penX += glyph.advance;
@@ -471,6 +580,11 @@ void Editor::drawStatusBar() {
     drawRect(0.f, float(top), float(width), float(barHeight), 0.08f, 0.09f, 0.11f);
     char status[128];
     std::snprintf(status, sizeof(status), "Frame: %.3f ms   |   %zu lines   |   %d px", lastFrameMs, lines.size(), fontSize);
+    if (terminalVisible) {
+        const size_t used = std::strlen(status);
+        std::snprintf(status + used, sizeof(status) - used, "   |   Terminal: %d x %d chars",
+            terminalColumns(), std::clamp(terminalVisibleRows(), 1, 200));
+    }
     float baseline = float(top) + float(barHeight - uiLineHeight) / 2.f + uiAscent;
     drawText(status, float(scaleUi(12)), baseline, 0.72f, 0.76f, 0.81f);
 }
@@ -492,7 +606,7 @@ void Editor::drawModal() {
     const float fg[3] = {0.92f, 0.94f, 0.97f};
     auto textWidth = [&](const std::string& s) {
         float w = 0;
-        for (unsigned char ch : s) if (ch >= 32 && ch <= 126) w += float(uiGlyphs[ch].advance);
+        for (unsigned char ch : s) if (ch >= 32) w += float(uiGlyphs[std::min<int>(ch, 127)].advance);
         return w;
     };
     auto baselineIn = [&](int top, int h) { return float(top) + float(h - uiLineHeight) / 2.f + uiAscent; };
@@ -837,8 +951,8 @@ void Editor::drawMenus() {
     drawText("View", float(scaleUi(84)), baseline, 0.92f, 0.94f, 0.97f);
     if (menuOpen < 0) return;
     const char* fileItems[] = {"Open    Ctrl+O", "Save    Ctrl+S", "Open Folder...", "Settings", "Quit"};
-    const char* viewItems[] = {"Zoom in", "Zoom out", "Reset zoom", "UI zoom in", "UI zoom out", "Reset UI zoom", "Line numbers", "File explorer", "Terminal"};
-    int count = menuOpen == 0 ? 5 : 9;
+    const char* viewItems[] = {"Zoom in", "Zoom out", "Reset zoom", "UI zoom in", "UI zoom out", "Reset UI zoom", "Line numbers", "Line wrap", "File explorer", "Terminal"};
+    int count = menuOpen == 0 ? 5 : 10;
     int x = menuOpen == 0 ? fileX : viewX;
     int y = bar;
     drawRect(float(x), float(y), float(menuWidth), float(count * menuItemHeight), 0.12f, 0.13f, 0.16f);
@@ -854,7 +968,8 @@ void Editor::drawMenus() {
             int checkX = x + menuWidth - scaleUi(26);
             int checkY = y + i * menuItemHeight + (menuItemHeight - checkSize) / 2;
             drawRect(float(checkX), float(checkY), float(checkSize), float(checkSize), 0.05f, 0.06f, 0.08f);
-            if ((i == 6 && lineNumbers) || (i == 7 && explorerVisible) || (i == 8 && terminalVisible))
+            if ((i == 6 && lineNumbers) || (i == 7 && lineWrap) ||
+                (i == 8 && explorerVisible) || (i == 9 && terminalVisible))
                 drawText("x", float(checkX + scaleUi(4)), itemBaseline, 0.92f, 0.94f, 0.97f);
         } else drawText(viewItems[i], float(x + scaleUi(10)), itemBaseline, 0.92f, 0.94f, 0.97f);
     }
@@ -920,32 +1035,146 @@ void Editor::drawDockedPanels() {
         drawRect(float(left), float(top), float(panelWidth), float(panelHeight), 0.07f, 0.08f, 0.10f);
         drawRect(float(left), float(top), float(panelWidth), float(scaleUi(2)), 0.24f, 0.27f, 0.30f);
         drawText("TERMINAL", float(left + scaleUi(10)), float(top + uiAscent + scaleUi(8)), fg[0], fg[1], fg[2]);
-        int promptHeight = scaleUi(26);
-        int promptTop = top + panelHeight - promptHeight - scaleUi(6);
-        drawRect(float(left + scaleUi(8)), float(promptTop), float(panelWidth - scaleUi(16)), float(promptHeight),
-                 terminalFocused ? 0.11f : 0.09f, 0.11f, 0.13f);
-        drawText(">", float(left + scaleUi(14)), float(promptTop + (promptHeight - uiLineHeight) / 2 + uiAscent),
-                 0.42f, 0.79f, 0.65f);
-        std::string shownInput = terminalInput;
-        size_t maxInputChars = size_t(std::max(1, (panelWidth - scaleUi(48)) / std::max(1, uiGlyphs['W'].advance)));
-        if (shownInput.size() > maxInputChars) shownInput.erase(0, shownInput.size() - maxInputChars);
-        float inputX = float(left + scaleUi(30));
-        float inputBaseline = float(promptTop + (promptHeight - uiLineHeight) / 2 + uiAscent);
-        drawText(shownInput, inputX, inputBaseline, fg[0], fg[1], fg[2]);
-        if (terminalFocused)
-            drawRect(inputX + float(shownInput.size() * size_t(std::max(1, uiGlyphs['W'].advance))),
-                     float(promptTop + scaleUi(5)), float(scaleUi(1)), float(promptHeight - scaleUi(10)), 0.76f, 0.83f, 0.88f);
-
-        int outputTop = top + scaleUi(32);
-        int outputBottom = promptTop - scaleUi(3);
+        int outputTop = terminalOutputTop();
+        int outputBottom = terminalOutputBottom();
         int rowHeight = std::max(1, uiLineHeight + scaleUi(3));
         int visible = std::max(0, (outputBottom - outputTop) / rowHeight);
-        size_t end = terminalOutput.size() - std::min(terminalScroll, terminalOutput.size());
+        size_t outputSize = terminalLineCount();
+        size_t end = outputSize - std::min(terminalScroll, outputSize);
         size_t first = end > size_t(visible) ? end - size_t(visible) : 0;
         for (int row = 0; row < visible && first + size_t(row) < end; ++row) {
-            const std::string& line = terminalOutput[first + size_t(row)];
-            drawText(line, float(left + scaleUi(12)), float(outputTop + row * rowHeight + uiAscent),
-                     0.69f, 0.73f, 0.77f);
+            size_t lineIndex = first + size_t(row);
+#ifdef _WIN32
+            const std::string& line = terminalOutput[lineIndex];
+            const std::vector<unsigned short>* colors = lineIndex < terminalOutputColors.size()
+                ? &terminalOutputColors[lineIndex] : nullptr;
+#else
+            const std::string& line = terminalScreenMode ? terminalCurrentLine
+                : (lineIndex == terminalOutput.size() ? terminalCurrentLine : terminalOutput[lineIndex]);
+            const std::vector<unsigned short>* colors = terminalScreenMode ? &terminalScreenColors[lineIndex]
+                : (lineIndex < terminalOutputColors.size() ? &terminalOutputColors[lineIndex]
+                   : (lineIndex == terminalOutput.size() ? &terminalCurrentColors : nullptr));
+#endif
+            if (terminalSelectionActive
+#ifndef _WIN32
+                && !terminalScreenMode
+#endif
+            ) {
+                size_t startLine = terminalSelectionAnchorLine;
+                size_t startColumn = terminalSelectionAnchorColumn;
+                size_t endLine = terminalSelectionEndLine;
+                size_t endColumn = terminalSelectionEndColumn;
+                if (startLine > endLine || (startLine == endLine && startColumn > endColumn)) {
+                    std::swap(startLine, endLine);
+                    std::swap(startColumn, endColumn);
+                }
+                if (lineIndex >= startLine && lineIndex <= endLine) {
+                    size_t firstColumn = lineIndex == startLine ? std::min(startColumn, line.size()) : 0;
+                    size_t lastColumn = lineIndex == endLine ? std::min(endColumn, line.size()) : line.size();
+                    int selectionX = left + scaleUi(12);
+                    for (size_t column = 0; column < firstColumn; ++column) {
+                        unsigned char character = static_cast<unsigned char>(line[column]);
+                        if (character >= 32) selectionX += uiGlyphs[std::min<int>(character, 127)].advance;
+                    }
+                    int selectionWidth = 0;
+                    for (size_t column = firstColumn; column < lastColumn; ++column) {
+                        unsigned char character = static_cast<unsigned char>(line[column]);
+                        if (character >= 32) selectionWidth += uiGlyphs[std::min<int>(character, 127)].advance;
+                    }
+                    if (selectionWidth > 0)
+                        drawRect(float(selectionX), float(outputTop + row * rowHeight), float(selectionWidth),
+                                 float(uiLineHeight), 0.22f, 0.36f, 0.43f);
+                }
+            }
+            static constexpr unsigned char basicColors[16][3] = {
+                {0, 0, 0}, {205, 49, 49}, {13, 188, 121}, {229, 229, 16},
+                {36, 114, 200}, {188, 63, 188}, {17, 168, 205}, {229, 229, 229},
+                {102, 102, 102}, {241, 76, 76}, {35, 209, 139}, {245, 245, 67},
+                {59, 142, 234}, {214, 112, 214}, {41, 184, 219}, {255, 255, 255}
+            };
+            auto colorFor = [&](unsigned short color) {
+                if (color == 256) return std::array<float, 3>{0.69f, 0.73f, 0.77f};
+                int red = 0, green = 0, blue = 0;
+                if (color < 16) {
+                    red = basicColors[color][0];
+                    green = basicColors[color][1];
+                    blue = basicColors[color][2];
+                } else if (color < 232) {
+                    static constexpr int levels[] = {0, 95, 135, 175, 215, 255};
+                    int cube = int(color) - 16;
+                    red = levels[cube / 36];
+                    green = levels[(cube / 6) % 6];
+                    blue = levels[cube % 6];
+                } else {
+                    red = green = blue = 8 + (int(color) - 232) * 10;
+                }
+                return std::array<float, 3>{red / 255.f, green / 255.f, blue / 255.f};
+            };
+            int textX = left + scaleUi(12);
+#ifndef _WIN32
+            if (terminalScreenMode) {
+                const auto& screenLine = terminalScreen[lineIndex];
+                for (size_t column = 0; column < screenLine.size(); ++column) {
+                    if (screenLine[column] <= 32) continue;
+                    const auto rgb = colorFor((*colors)[column]);
+                    drawTerminalGlyph(screenLine[column], textX + int(column) * std::max(1, uiGlyphs['W'].advance),
+                        outputTop + row * rowHeight + uiAscent, rgb[0], rgb[1], rgb[2]);
+                }
+                continue;
+            }
+#endif
+            size_t textColumn = 0;
+            while (textColumn < line.size()) {
+                unsigned short color = colors && textColumn < colors->size() ? (*colors)[textColumn] : 256;
+                size_t runEnd = textColumn + 1;
+                while (runEnd < line.size() &&
+                       (!colors || runEnd >= colors->size() || (*colors)[runEnd] == color)) ++runEnd;
+                std::string run = line.substr(textColumn, runEnd - textColumn);
+                const auto rgb = colorFor(color);
+                drawText(run, float(textX), float(outputTop + row * rowHeight + uiAscent), rgb[0], rgb[1], rgb[2]);
+                for (size_t column = textColumn; column < runEnd; ++column) {
+                    unsigned char character = static_cast<unsigned char>(line[column]);
+                    if (character >= 32) textX += uiGlyphs[std::min<int>(character, 127)].advance;
+                }
+                textColumn = runEnd;
+            }
+#ifndef _WIN32
+            if (terminalFocused && caretVisible && terminalCursorVisible && !terminalScreenMode &&
+                lineIndex == terminalOutput.size()) {
+                int cursorX = left + scaleUi(12);
+                for (unsigned char character : terminalCurrentLine)
+                    if (character >= 32) cursorX += uiGlyphs[std::min<int>(character, 127)].advance;
+                cursorX = std::min(cursorX, left + panelWidth - scaleUi(4));
+                int cursorY = outputTop + row * rowHeight + (rowHeight - uiLineHeight) / 2;
+                drawRect(float(cursorX), float(cursorY), float(scaleUi(2)), float(uiLineHeight),
+                         0.76f, 0.83f, 0.88f);
+            }
+#endif
+        }
+#ifndef _WIN32
+    if (terminalScreenMode && terminalFocused) {
+        int cursorX = left + scaleUi(12) + int(terminalCursorColumn) * std::max(1, uiGlyphs['W'].advance);
+        cursorX = std::min(cursorX, left + panelWidth - scaleUi(4));
+        int cursorY = outputTop + int(terminalCursorRow) * rowHeight + (rowHeight - uiLineHeight) / 2;
+        if (terminalCursorVisible && caretVisible)
+        drawRect(float(cursorX), float(cursorY), float(scaleUi(2)), float(uiLineHeight),
+             0.76f, 0.83f, 0.88f);
+    }
+    if (!terminalScreenMode && maxTerminalScroll() > 0) {
+#else
+    if (maxTerminalScroll() > 0) {
+#endif
+            int trackLeft = width - scrollbarWidthPx();
+            int trackHeight = std::max(1, outputBottom - outputTop);
+            int thumbHeight = terminalScrollbarThumbHeight(trackHeight);
+            int travel = std::max(0, trackHeight - thumbHeight);
+            int thumbTop = outputTop + int(double(terminalScroll) / maxTerminalScroll() * travel);
+            drawRect(float(trackLeft), float(outputTop), float(scrollbarWidthPx()), float(trackHeight),
+                     0.07f, 0.08f, 0.10f);
+            drawRect(float(trackLeft + scaleUi(6)), float(thumbTop), float(scaleUi(6)), float(thumbHeight),
+                     draggingTerminalScrollbar ? 0.62f : 0.38f,
+                     draggingTerminalScrollbar ? 0.67f : 0.42f,
+                     draggingTerminalScrollbar ? 0.74f : 0.49f);
         }
     }
 }

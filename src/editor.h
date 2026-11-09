@@ -30,7 +30,9 @@
 #include <filesystem>
 #include <future>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -78,6 +80,8 @@ private:
     size_t visibleTabCount() const;
     int editorContentTop() const;
     int editorContentLeft() const;
+    int maxExplorerWidthPx() const;
+    int maxTerminalHeightPx() const;
     int textContentLeft() const;
     int textViewportWidth() const;
     int editorContentBottom() const;
@@ -96,9 +100,22 @@ private:
     int horizontalScrollbarThumbLeft() const;
     int lineNumberGutterWidth() const;
     int textPixelWidth(size_t line, size_t column) const;
+    size_t wrappedSegmentEnd(size_t line, size_t startColumn) const;
+    size_t visualRowCount(size_t line) const;
+    size_t totalVisualRows() const;
+    std::pair<size_t, size_t> visualRowPosition(size_t visualRow) const;
+    size_t visualRowForPosition(size_t line, size_t column) const;
     int maxHorizontalScroll() const;
     void ensureCaretHorizontallyVisible();
+    void ensureCaretVerticallyVisible();
     int scrollbarThumbHeight(int track) const;
+    size_t terminalLineCount() const;
+    int terminalOutputTop() const;
+    int terminalOutputBottom() const;
+    int terminalVisibleRows() const;
+    int terminalColumns() const;
+    size_t maxTerminalScroll() const;
+    int terminalScrollbarThumbHeight(int track) const;
     void handleButtonPress(const EditorPointerEvent& event);
     void handlePointerMove(int x, int y);
     void cancelPointerDrag();
@@ -109,7 +126,10 @@ private:
     void deleteSelection();
     void insertText(const std::string& text);
     void copySelection();
+    void publishClipboardText();
     void pasteClipboard();
+    void copyTerminalSelection();
+    void updateTerminalSelection(int x, int y);
 #ifndef _WIN32
     void handleSelectionEvent(XEvent& event);
 #endif
@@ -135,7 +155,8 @@ private:
     void presentSoftware(int x = 0, int y = 0, int w = 0, int h = 0);
     bool redrawSoftwareLine(size_t row);
     void draw();
-    void drawLine(size_t row, bool& blockComment);
+    void drawLine(size_t row, bool& blockComment, size_t visualRow = static_cast<size_t>(-1),
+                  size_t startColumn = 0, size_t endColumn = static_cast<size_t>(-1), bool firstVisualRow = true);
     void drawCaret();
     void drawCaretLine();
     void setSyntaxColor(int code);
@@ -160,6 +181,20 @@ private:
     bool openDocument(const std::string& path);
     void adjustTabScroll();
     void runTerminalCommand();
+#ifndef _WIN32
+    bool startTerminalShell();
+    void resizeTerminal();
+    void enterTerminalScreen();
+    void scrollTerminalScreen(int lines);
+    void writeTerminalCharacter(unsigned char character);
+    void writeTerminalCodepoint(char32_t character);
+    void drawTerminalGlyph(char32_t character, int x, int baseline, float red, float green, float blue);
+    void executeTerminalControl(char command);
+    void writeTerminalInput(const std::string& input);
+    void flushTerminalInput();
+    void pollTerminalOutput();
+    void stopTerminalShell();
+#endif
 
     bool handleKey(const EditorKeyEvent& event);
     void changeFontSize(int requested);
@@ -263,7 +298,30 @@ private:
     std::vector<ExplorerItem> explorerItems;
     std::unordered_set<std::string> expandedExplorerFolders;
     std::vector<std::string> terminalOutput;
+    std::vector<std::vector<unsigned short>> terminalOutputColors;
     std::string terminalInput;
+#ifndef _WIN32
+    std::string terminalCurrentLine;
+    std::vector<unsigned short> terminalCurrentColors;
+    std::vector<std::u32string> terminalScreen;
+    std::unordered_map<char32_t, Glyph> terminalGlyphs;
+    char32_t terminalUtf8Codepoint = 0;
+    char32_t terminalUtf8Minimum = 0;
+    int terminalUtf8Remaining = 0;
+    std::vector<std::vector<unsigned short>> terminalScreenColors;
+    std::string terminalPendingInput;
+    std::string terminalEscapeSequence;
+    int terminalEscapeState = 0;
+    unsigned short terminalForeground = 256;
+    size_t terminalCursorRow = 0, terminalCursorColumn = 0;
+    size_t terminalSavedCursorRow = 0, terminalSavedCursorColumn = 0;
+    size_t terminalScrollTop = 0, terminalScrollBottom = 0;
+    int terminalScreenColumns = 0, terminalScreenRows = 0;
+    bool terminalScreenMode = false, terminalAlternateScreen = false, terminalCursorVisible = true;
+    bool terminalCarriageReturn = false;
+    bool terminalWrapPending = false, terminalAutoWrap = true;
+    int terminalMasterFd = -1, terminalShellPid = -1;
+#endif
     Clock::time_point start{}, windowShownAt{}, nextBlink{};
     double windowInitDuration = 0, rendererInitDuration = 0;
     double lastFrameMs = 0;
@@ -287,6 +345,7 @@ private:
     int menuOpen = -1, hoveredMenu = -1, hoveredMenuItem = -1;
     int hoveredTabClose = -1;
     int scrollbarGrabOffset = 0, horizontalScrollbarGrabOffset = 0;
+    int terminalScrollbarGrabOffset = 0;
     size_t explorerScroll = 0, terminalScroll = 0;
     int explorerWidth = kExplorerWidth, terminalHeight = kTerminalHeight;
     int explorerScrollbarGrabOffset = 0;
@@ -295,7 +354,11 @@ private:
     bool explorerVisible = true, terminalVisible = true, terminalFocused = false;
     bool draggingScrollbar = false, draggingHorizontalScrollbar = false, draggingSelection = false;
     bool draggingExplorerSplitter = false, draggingTerminalSplitter = false, draggingExplorerScrollbar = false;
+    bool draggingTerminalScrollbar = false;
     bool selectionActive = false, awaitingClipboard = false, clipboardFallback = false;
+    bool terminalSelectionActive = false, draggingTerminalSelection = false, clipboardPasteToTerminal = false;
+    size_t terminalSelectionAnchorLine = 0, terminalSelectionAnchorColumn = 0;
+    size_t terminalSelectionEndLine = 0, terminalSelectionEndColumn = 0;
     bool dirty = true, glReady = false, softwareReady = false, x11Only = false, benchmarkTimings = false;
     bool fullscreen = false;
     bool lastDirectPixelPath = false;
@@ -308,7 +371,7 @@ private:
     enum class Mode { Normal, Open, Settings, OpenFolder, FileDialog } mode = Mode::Normal;
     std::string promptText, promptError;
     int settingsRow = 0, tabWidth = 4;
-    bool blinkEnabled = true, highlightLine = true, lineNumbers = false, preferredSoftware = false;
+    bool blinkEnabled = true, highlightLine = true, lineNumbers = false, lineWrap = false, preferredSoftware = false;
     static constexpr int kPanelWidth = 400, kPanelHeight = 536, kSettingsRowHeight = 36, kSettingsRows = 13;
     bool internalFileDialog = false;
     bool fileDialogFolder = false;

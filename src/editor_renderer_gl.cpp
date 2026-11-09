@@ -1,5 +1,6 @@
 #include "editor.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #ifdef _WIN32
@@ -23,8 +24,8 @@ void Editor::drawGLText(const std::string& text, float x, float baseline, float 
     int penX = int(std::lround(x));
     int baselineY = int(std::lround(baseline));
     for (unsigned char ch : text) {
-        if (ch < 32 || ch > 126) continue;
-        const Glyph& glyph = uiGlyphs[ch];
+        if (ch < 32) continue;
+        const Glyph& glyph = uiGlyphs[std::min<int>(ch, 127)];
         int x0 = penX + glyph.left, y0 = baselineY - glyph.top;
         int x1 = x0 + glyph.width, y1 = y0 + glyph.height;
         glBegin(GL_QUADS);

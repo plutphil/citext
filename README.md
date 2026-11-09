@@ -61,6 +61,19 @@ ctest --test-dir build --output-on-failure
 
 Run the editor with `./build/citetext`. The benchmark executable is `./build/bench`.
 
-The editor opens with a full-height file explorer beside the editor and a command/output terminal below the editor column. Use `File > Open Folder...` to set the workspace root; the expandable explorer stays within that folder, and the workspace is remembered between launches. Drag either divider to resize its pane. Files open in editor tabs, which retain their buffer and cursor state while switching. The terminal runs one command at a time in the workspace and captures its output.
+The editor opens with a full-height file explorer beside the editor and a terminal below the editor column. Use `File > Open Folder...` to set the workspace root; the expandable explorer stays within that folder, and the workspace is remembered between launches. Drag either divider to resize its pane. Files open in editor tabs, which retain their buffer and cursor state while switching. On Linux, the terminal runs a persistent interactive Bash session in the workspace, loads the user's Bash configuration for completion and aliases, renders ANSI foreground colors, and supports basic full-screen TUIs with cursor addressing and alternate screens. Windows retains one-shot command execution.
 
 In Settings, set `File dialog` to `Internal` to use the built-in file and folder picker. It offers Home, Documents, Desktop, Downloads, and recently selected locations. Use the arrow keys to select an entry, Enter to open it, Backspace to go up, or the mouse to browse. Directory scans and reading a file selected in this picker run in the background. The internal picker is also used on Linux when no native picker is available.
+
+### Linux Terminal Compatibility
+
+The status bar shows terminal columns and rows in character cells, using the same geometry sent to the PTY. The PTY has its size before Bash starts and follows pane and font resizing. Inline cursor-addressed redraws, alternate screens, delayed line wrapping, cursor/status queries, foreground/background theme queries, and UTF-8 screen symbols are supported. Terminal screen glyphs use the existing monospace font; glyphs absent from that font use a single-cell fallback. This is still a limited terminal emulator: complex emoji/combining-character shaping, wide-character layout, and complete SGR styling are not implemented.
+
+Run `copilot` in the terminal to start Copilot CLI. CLI authentication is separate from the editor; use `/login` in Copilot if it requests sign-in. Startup rendering is covered by an optional graphical smoke capture, which does not submit a prompt or approve tool access:
+
+```sh
+CITETEXT_TERMINAL_SMOKE_COMMAND='timeout --kill-after=2s 8s copilot --disable-builtin-mcps --log-level none' \
+  ./build/editor_ui_replay src/editor_input.cpp "$PWD/build/ui-replay-copilot"
+```
+
+Use an absolute output directory for UI replay because its Bash completion test changes the shell's working directory.

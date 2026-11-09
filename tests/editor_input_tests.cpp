@@ -1,6 +1,10 @@
 #include "editor.h"
 
 #include <X11/keysym.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#include <unistd.h>
 
 #include <chrono>
 #include <cstdlib>
@@ -17,6 +21,50 @@ static void require(bool condition, const char* message) {
 }
 
 struct EditorTestAccess {
+    static void verifyTerminalPty() {
+        Editor editor(nullptr, true, false);
+        editor.uiGlyphs['W'].advance = 8;
+        const int master = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+        require(master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0, "test PTY should open");
+        const int slave = open(ptsname(master), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+        require(slave >= 0, "test PTY slave should open");
+        termios attributes{};
+        require(tcgetattr(slave, &attributes) == 0, "PTY attributes should be readable");
+        cfmakeraw(&attributes);
+        require(tcsetattr(slave, TCSANOW, &attributes) == 0, "test PTY should use raw mode");
+        editor.terminalMasterFd = master;
+        editor.resizeTerminal();
+        winsize size{};
+        require(ioctl(slave, TIOCGWINSZ, &size) == 0 && size.ws_col == editor.terminalColumns() &&
+            size.ws_row == editor.terminalVisibleRows(), "kernel PTY size should match displayed character dimensions");
+        const std::string output = "\033[?1049h\033[2;3Hhello\033[6n\033]11;?\033\\\033(BA\033Pignored\033\\B";
+        require(write(slave, output.data(), output.size()) == ssize_t(output.size()), "PTY output should be written");
+        std::string replies;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            editor.pollTerminalOutput();
+            char buffer[256];
+            const ssize_t count = read(slave, buffer, sizeof(buffer));
+            if (count > 0) replies.append(buffer, size_t(count));
+            if (replies.find("\033[2;8R") != std::string::npos &&
+                replies.find("\033]11;rgb:") != std::string::npos && editor.terminalScreen[1].substr(2, 7) == U"helloAB") break;
+        }
+        require(replies.find("\033[2;8R") != std::string::npos, "cursor query should round-trip through the PTY");
+        require(replies.find("\033]11;rgb:") != std::string::npos, "theme query should round-trip through the PTY");
+        require(editor.terminalScreen[1].substr(2, 7) == U"helloAB", "charset and DCS controls should not leak into output");
+        require(write(slave, "\xe2", 1) == 1, "UTF-8 prefix should reach the PTY");
+        editor.pollTerminalOutput();
+        const std::string utf8Suffix = "\x94\x80\xc3\xa9Z";
+        require(write(slave, utf8Suffix.data(), utf8Suffix.size()) == ssize_t(utf8Suffix.size()),
+            "UTF-8 continuation should reach the PTY");
+        const auto unicodeDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < unicodeDeadline && editor.terminalCursorColumn != 12)
+            editor.pollTerminalOutput();
+        require(editor.terminalScreen[1].substr(9, 3) == U"\u2500\u00e9Z" && editor.terminalCursorColumn == 12,
+            "fragmented UTF-8 should decode into one terminal cell per codepoint");
+        close(slave);
+    }
+
     struct State {
         std::vector<std::string> lines;
         size_t cursorLine;
@@ -63,6 +111,64 @@ struct EditorTestAccess {
 
         return {editor.lines, editor.cursorLine, editor.cursorColumn, editor.menuOpen,
                 static_cast<int>(editor.mode), editor.pointerOverEditorArea, editor.rendererBackend()};
+    }
+
+    static void verifyTerminalRedraw() {
+        Editor editor(nullptr, true, false);
+        editor.uiGlyphs['W'].advance = 8;
+        for (unsigned char character : std::string("first\r\nsecond"))
+            editor.writeTerminalCharacter(character);
+        editor.terminalEscapeSequence = "1";
+        editor.executeTerminalControl('A');
+        require(editor.terminalScreenMode, "inline TUI cursor movement should activate the screen buffer");
+        editor.terminalEscapeSequence.clear();
+        editor.executeTerminalControl('G');
+        editor.writeTerminalCharacter('X');
+        require(editor.terminalScreen[editor.terminalCursorRow].substr(0, 5) == U"Xirst",
+            "cursor-up redraw should overwrite the previous line without losing existing output");
+        editor.terminalEscapeSequence = "6";
+        editor.executeTerminalControl('n');
+        require(editor.terminalPendingInput == "\033[1;2R", "cursor position query should receive a reply");
+        editor.terminalPendingInput.clear();
+        editor.terminalEscapeSequence = "5";
+        editor.executeTerminalControl('n');
+        require(editor.terminalPendingInput == "\033[0n", "terminal status query should receive a reply");
+        editor.terminalEscapeSequence = "2";
+        editor.executeTerminalControl('X');
+        require(editor.terminalScreen[0].substr(0, 5) == U"X  st", "erase characters should start at the cursor");
+        editor.terminalEscapeSequence = "1;" + std::to_string(editor.terminalScreenColumns);
+        editor.executeTerminalControl('H');
+        editor.writeTerminalCharacter('Z');
+        require(editor.terminalCursorRow == 0 && editor.terminalWrapPending,
+            "writing the last column should defer wrapping until the next printable character");
+        editor.writeTerminalCharacter('\r');
+        editor.writeTerminalCharacter('Y');
+        require(editor.terminalCursorRow == 0 && editor.terminalScreen[0][0] == 'Y',
+            "carriage return should cancel pending wrap");
+        editor.terminalEscapeSequence = "1;3";
+        editor.executeTerminalControl('H');
+        editor.terminalEscapeSequence = "1";
+        editor.executeTerminalControl('J');
+        require(editor.terminalScreen[0][0] == U' ' && editor.terminalScreen[0][3] == U's',
+            "erase-to-cursor should retain characters after the cursor");
+        Editor unicodeEditor(nullptr, true, false);
+        unicodeEditor.uiGlyphs['W'].advance = 8;
+        for (unsigned char character : std::string("\xc3\xa9\r\nnext"))
+            unicodeEditor.writeTerminalCharacter(character);
+        unicodeEditor.terminalEscapeSequence = "1";
+        unicodeEditor.executeTerminalControl('A');
+        require(unicodeEditor.terminalScreen[0][0] == U'\u00e9' && unicodeEditor.terminalScreen[0][1] == U' ',
+            "importing shell output should decode UTF-8 rather than copy individual bytes");
+    }
+
+    static void verifyTerminalPeriodInput() {
+        Editor editor(nullptr, true, false);
+        editor.terminalFocused = true;
+        EditorKeyEvent periodEvent{};
+        periodEvent.key = editorKeyFromNative(XK_period);
+        periodEvent.text = ".";
+        require(editor.handleKey(periodEvent), "terminal period input should be handled");
+        require(editor.terminalInput == ".", "period should reach the terminal input buffer");
     }
 
             static void verifyPointerCursors() {
@@ -182,7 +288,10 @@ static bool sameState(const EditorTestAccess::State& left, const EditorTestAcces
 }
 
 int main() {
+    EditorTestAccess::verifyTerminalPty();
+    EditorTestAccess::verifyTerminalRedraw();
     EditorTestAccess::verifyPointerCursors();
+    EditorTestAccess::verifyTerminalPeriodInput();
     require(editorKeyFromNative(XK_Left) == EditorKey::Left, "X11 Left key should map to EditorKey::Left");
     require(editorKeyFromNative(XK_KP_Enter) == EditorKey::Enter, "X11 keypad Enter should map to EditorKey::Enter");
     require(editorKeyFromNative(XK_a) == static_cast<EditorKey>('A'), "X11 lowercase key should map to uppercase editor key");

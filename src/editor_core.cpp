@@ -164,6 +164,7 @@ Editor::~Editor() {
     if (deviceContext && window) ReleaseDC(window, deviceContext);
     if (window) DestroyWindow(window);
 #else
+    stopTerminalShell();
 #if EDITOR_ENABLE_OPENGL
     if (display && context) {
         glXMakeCurrent(display, None, nullptr);
@@ -202,6 +203,9 @@ bool Editor::initializeWindow() {
     if (!initializeNativeWindow()) return false;
     windowInitDuration = elapsed(initStart);
     windowShownAt = Clock::now();
+#ifndef _WIN32
+    if (terminalVisible && !startTerminalShell()) terminalOutput.emplace_back("Unable to start Bash");
+#endif
     return true;
 }
 
@@ -478,6 +482,7 @@ int Editor::run() {
             nextBlink = Clock::now() + milliseconds(500);
             bool toggle = blinkEnabled && mode == Mode::Normal;
             if (toggle) caretVisible = !caretVisible;
+            if (toggle && terminalFocused) dirty = true;
             if (dirty) { if (!renderIfDirty()) return 1; }
             else if (toggle) drawCaretLine();
             remaining = nextBlink - Clock::now();
@@ -502,18 +507,20 @@ int Editor::run() {
     nextBlink = Clock::now() + milliseconds(500);
     while (open) {
         pollFileDialog();
-        if (dirty && !renderIfDirty()) return 1;
+        pollTerminalOutput();
         auto remaining = nextBlink - Clock::now();
         if (remaining <= Clock::duration::zero()) {
             nextBlink = Clock::now() + milliseconds(500);
             bool toggle = blinkEnabled && mode == Mode::Normal;
             if (toggle) caretVisible = !caretVisible;
+            if (toggle && terminalFocused) dirty = true;
             if (dirty) { if (!renderIfDirty()) return 1; }
             else if (toggle) drawCaretLine();
             remaining = nextBlink - Clock::now();
         }
         // Events already buffered by Xlib are invisible to select(), so check the queue first.
         if (!XPending(display)) {
+            if (dirty && !renderIfDirty()) return 1;
             auto remainingUs = std::max<long long>(0, duration_cast<microseconds>(remaining).count());
             if (fileDialogTask.valid()) remainingUs = std::min<long long>(remainingUs, 30000);
             timeval timeout{long(remainingUs / 1000000), long(remainingUs % 1000000)};
@@ -521,8 +528,14 @@ int Editor::run() {
             FD_ZERO(&input);
             int xfd = ConnectionNumber(display);
             FD_SET(xfd, &input);
-            int ready = select(xfd + 1, &input, nullptr, nullptr, &timeout);
+            int maxFd = xfd;
+            if (terminalMasterFd >= 0) {
+                FD_SET(terminalMasterFd, &input);
+                maxFd = std::max(maxFd, terminalMasterFd);
+            }
+            int ready = select(maxFd + 1, &input, nullptr, nullptr, &timeout);
             if (ready <= 0) continue;
+            pollTerminalOutput();
             if (!XPending(display)) continue;
         }
         XEvent event;
@@ -537,12 +550,22 @@ int Editor::run() {
             case Expose:
                 if (event.xexpose.count == 0) dirty = true;
                 break;
-            case ConfigureNotify:
-                width = std::max(1, event.xconfigure.width);
-                height = std::max(1, event.xconfigure.height);
-                horizontalScroll = std::min(horizontalScroll, maxHorizontalScroll());
-                dirty = true;
+            case ConfigureNotify: {
+                XEvent latest;
+                while (XCheckTypedWindowEvent(display, window, ConfigureNotify, &latest)) event = latest;
+                int nextWidth = std::max(1, event.xconfigure.width);
+                int nextHeight = std::max(1, event.xconfigure.height);
+                if (width != nextWidth || height != nextHeight) {
+                    width = nextWidth;
+                    height = nextHeight;
+                    horizontalScroll = std::min(horizontalScroll, maxHorizontalScroll());
+#ifndef _WIN32
+                    resizeTerminal();
+#endif
+                    dirty = true;
+                }
                 break;
+            }
             case ButtonPress:
                 updatePointerArea(event.xbutton.x, event.xbutton.y);
                 handleButtonPress({event.xbutton.x, event.xbutton.y, int(event.xbutton.button),
@@ -552,13 +575,15 @@ int Editor::run() {
             case ButtonRelease:
                 if (event.xbutton.button == Button1) {
                     if (draggingScrollbar || draggingHorizontalScrollbar || draggingSelection || draggingExplorerSplitter ||
-                        draggingTerminalSplitter || draggingExplorerScrollbar) dirty = true;
+                        draggingTerminalSplitter || draggingExplorerScrollbar || draggingTerminalScrollbar) dirty = true;
                     draggingScrollbar = false;
                     draggingHorizontalScrollbar = false;
                     draggingSelection = false;
+                    draggingTerminalSelection = false;
                     draggingExplorerSplitter = false;
                     draggingTerminalSplitter = false;
                     draggingExplorerScrollbar = false;
+                    draggingTerminalScrollbar = false;
                 }
                 break;
             case EnterNotify:
@@ -585,18 +610,34 @@ int Editor::run() {
                     int position = std::clamp(event.xmotion.y - top - scrollbarGrabOffset, 0, travel);
                     scroll = size_t(std::lround(double(position) / travel * maxScroll()));
                     dirty = true;
+                } else if (draggingTerminalScrollbar) {
+                    int trackTop = terminalOutputTop();
+                    int track = std::max(1, terminalOutputBottom() - trackTop);
+                    int thumb = terminalScrollbarThumbHeight(track);
+                    int travel = std::max(1, track - thumb);
+                    int position = std::clamp(event.xmotion.y - trackTop - terminalScrollbarGrabOffset, 0, travel);
+                    terminalScroll = size_t(std::lround(double(position) / travel * maxTerminalScroll()));
+                    dirty = true;
+                } else if (draggingTerminalSelection) {
+                    updateTerminalSelection(event.xmotion.x, event.xmotion.y);
                 } else if (draggingSelection) {
                     placeCaret(event.xmotion.x, event.xmotion.y);
                     updateSelection();
                     dirty = true;
                 } else if (draggingExplorerSplitter) {
-                    int pixels = std::clamp(event.xmotion.x, scaleUi(140), std::max(scaleUi(140), width / 2));
+                    int pixels = std::clamp(event.xmotion.x, scaleUi(140), maxExplorerWidthPx());
                     explorerWidth = std::max(140, (pixels * 100 + uiZoomPercent / 2) / uiZoomPercent);
+#ifndef _WIN32
+                    resizeTerminal();
+#endif
                     dirty = true;
                 } else if (draggingTerminalSplitter) {
                     int pixels = std::clamp(explorerContentBottom() - event.xmotion.y,
-                                            scaleUi(80), std::max(scaleUi(80), height / 2));
+                                            scaleUi(80), maxTerminalHeightPx());
                     terminalHeight = std::max(80, (pixels * 100 + uiZoomPercent / 2) / uiZoomPercent);
+#ifndef _WIN32
+                    resizeTerminal();
+#endif
                     dirty = true;
                 } else if (draggingExplorerScrollbar) {
                     int trackTop = menuBarHeight() + scaleUi(38);
@@ -616,7 +657,7 @@ int Editor::run() {
                     int nextItem = -1;
                     if (menuOpen >= 0 && event.xmotion.y >= menuBarHeight()) {
                         int menuX = scaleUi(menuOpen == 0 ? 8 : 72);
-                        int count = menuOpen == 0 ? 5 : 9;
+                        int count = menuOpen == 0 ? 5 : 10;
                         int row = (event.xmotion.y - menuBarHeight()) / menuItemHeightPx();
                         if (event.xmotion.x >= menuX && event.xmotion.x < menuX + menuWidthPx() && row >= 0 && row < count)
                             nextItem = row;
@@ -689,8 +730,12 @@ size_t Editor::visibleTabCount() const {
     return std::max<size_t>(1, size_t(available / tabWidthPx()));
 }
 int Editor::editorContentTop() const { return menuBarHeight() + tabBarHeight(); }
-int Editor::explorerWidthPx() const { return explorerVisible ? std::clamp(scaleUi(explorerWidth), scaleUi(140), std::max(scaleUi(140), width / 2)) : 0; }
-int Editor::terminalHeightPx() const { return terminalVisible ? std::clamp(scaleUi(terminalHeight), scaleUi(80), std::max(scaleUi(80), height / 2)) : 0; }
+int Editor::maxExplorerWidthPx() const { return std::max(scaleUi(140), width - scaleUi(220)); }
+int Editor::maxTerminalHeightPx() const {
+    return std::max(scaleUi(80), height - statusBarHeight() - editorContentTop() - scaleUi(80));
+}
+int Editor::explorerWidthPx() const { return explorerVisible ? std::clamp(scaleUi(explorerWidth), scaleUi(140), maxExplorerWidthPx()) : 0; }
+int Editor::terminalHeightPx() const { return terminalVisible ? std::clamp(scaleUi(terminalHeight), scaleUi(80), maxTerminalHeightPx()) : 0; }
 int Editor::editorContentLeft() const { return explorerWidthPx(); }
 int Editor::textContentLeft() const {
     return editorContentLeft() + textPaddingPx() * 2 + lineNumberGutterWidth() +
@@ -712,7 +757,42 @@ int Editor::visibleRows() const {
     int reservedScrollbarHeight = maxHorizontalScroll() > 0 ? horizontalScrollbarHeight() : 0;
     return std::max(1, (editorContentBottom() - editorContentTop() - textPaddingPx() - scaleUi(6) - reservedScrollbarHeight) / lineHeight);
 }
-size_t Editor::maxScroll() const { return lines.size() > size_t(visibleRows()) ? lines.size() - size_t(visibleRows()) : 0; }
+size_t Editor::maxScroll() const {
+    size_t rows = totalVisualRows();
+    return rows > size_t(visibleRows()) ? rows - size_t(visibleRows()) : 0;
+}
+size_t Editor::terminalLineCount() const {
+#ifndef _WIN32
+    if (terminalScreenMode) return terminalScreen.size();
+#endif
+    size_t count = terminalOutput.size();
+#ifndef _WIN32
+    if (terminalFocused || !terminalCurrentLine.empty()) ++count;
+#endif
+    return count;
+}
+int Editor::terminalOutputTop() const { return editorContentBottom() + scaleUi(32); }
+int Editor::terminalOutputBottom() const { return explorerContentBottom() - scaleUi(6); }
+int Editor::terminalColumns() const {
+    return std::clamp((width - editorContentLeft() - scrollbarWidthPx() - scaleUi(24)) /
+        std::max(1, uiGlyphs['W'].advance), 1, 500);
+}
+
+int Editor::terminalVisibleRows() const {
+    int rowHeight = std::max(1, uiLineHeight + scaleUi(3));
+    return std::max(0, (terminalOutputBottom() - terminalOutputTop()) / rowHeight);
+}
+size_t Editor::maxTerminalScroll() const {
+    size_t visible = size_t(terminalVisibleRows());
+    size_t count = terminalLineCount();
+    return count > visible ? count - visible : 0;
+}
+int Editor::terminalScrollbarThumbHeight(int track) const {
+    size_t count = terminalLineCount();
+    size_t visible = size_t(terminalVisibleRows());
+    if (count <= visible || count == 0) return track;
+    return std::min(track, std::max(scaleUi(28), int(double(track) * visible / count)));
+}
 int Editor::horizontalScrollbarHeight() const { return scrollbarWidthPx(); }
 int Editor::horizontalScrollbarTop() const { return editorContentBottom() - horizontalScrollbarHeight(); }
 int Editor::horizontalScrollbarTrackLeft() const { return textContentLeft(); }
@@ -733,6 +813,11 @@ int Editor::horizontalScrollbarThumbLeft() const {
 }
 int Editor::lineNumberGutterWidth() const {
     if (!lineNumbers) return 0;
+    if (lineWrap) {
+        int numberWidth = 0;
+        for (unsigned char digit : std::to_string(lines.size())) numberWidth += glyphs[digit].advance;
+        return textPaddingPx() * 3 + numberWidth;
+    }
     if (horizontalExtentDirty) {
         maxLinePixelWidthCache = 0;
         for (size_t line = 0; line < lines.size(); ++line)
@@ -771,7 +856,71 @@ int Editor::textPixelWidth(size_t line, size_t column) const {
     return pixelWidth;
 }
 
+size_t Editor::wrappedSegmentEnd(size_t line, size_t startColumn) const {
+    if (!lineWrap) return lines[line].size();
+    const std::string& text = lines[line];
+    int available = textViewportWidth();
+    int used = 0;
+    size_t column = startColumn;
+    while (column < text.size()) {
+        unsigned char ch = static_cast<unsigned char>(text[column]);
+        int advance = ch >= 32 && ch <= 126 ? glyphs[ch].advance : fontSize / 2;
+        if (column > startColumn && used + advance > available) break;
+        used += advance;
+        ++column;
+    }
+    return column;
+}
+
+size_t Editor::visualRowCount(size_t line) const {
+    if (!lineWrap) return 1;
+    size_t count = 0, column = 0;
+    do {
+        size_t next = wrappedSegmentEnd(line, column);
+        if (next == column && column < lines[line].size()) ++next;
+        column = next;
+        ++count;
+    } while (column < lines[line].size());
+    return count;
+}
+
+size_t Editor::totalVisualRows() const {
+    size_t rows = 0;
+    for (size_t line = 0; line < lines.size(); ++line) rows += visualRowCount(line);
+    return rows;
+}
+
+std::pair<size_t, size_t> Editor::visualRowPosition(size_t visualRow) const {
+    for (size_t line = 0; line < lines.size(); ++line) {
+        size_t count = visualRowCount(line);
+        if (visualRow < count) {
+            size_t column = 0;
+            for (size_t segment = 0; segment < visualRow; ++segment)
+                column = wrappedSegmentEnd(line, column);
+            return {line, column};
+        }
+        visualRow -= count;
+    }
+    return {lines.empty() ? 0 : lines.size() - 1, lines.empty() ? 0 : lines.back().size()};
+}
+
+size_t Editor::visualRowForPosition(size_t line, size_t column) const {
+    size_t visualRow = 0;
+    for (size_t current = 0; current < std::min(line, lines.size()); ++current)
+        visualRow += visualRowCount(current);
+    if (!lineWrap || line >= lines.size()) return visualRow;
+    size_t start = 0;
+    while (start < lines[line].size()) {
+        size_t end = wrappedSegmentEnd(line, start);
+        if (column < end || end >= lines[line].size()) return visualRow;
+        start = end;
+        ++visualRow;
+    }
+    return visualRow;
+}
+
 int Editor::maxHorizontalScroll() const {
+    if (lineWrap) return 0;
     if (horizontalExtentDirty) {
         maxLinePixelWidthCache = 0;
         for (size_t line = 0; line < lines.size(); ++line)
@@ -783,6 +932,10 @@ int Editor::maxHorizontalScroll() const {
 }
 
 void Editor::ensureCaretHorizontallyVisible() {
+    if (lineWrap) {
+        horizontalScroll = 0;
+        return;
+    }
     int viewportWidth = textViewportWidth();
     int caretX = textPixelWidth(cursorLine, cursorColumn);
     if (caretX < horizontalScroll) horizontalScroll = caretX;
@@ -791,9 +944,18 @@ void Editor::ensureCaretHorizontallyVisible() {
     horizontalScroll = std::clamp(horizontalScroll, 0, maxHorizontalScroll());
 }
 
+void Editor::ensureCaretVerticallyVisible() {
+    size_t caretRow = visualRowForPosition(cursorLine, cursorColumn);
+    if (caretRow < scroll) scroll = caretRow;
+    else if (caretRow >= scroll + size_t(visibleRows()))
+        scroll = caretRow - size_t(visibleRows()) + 1;
+    scroll = std::min(scroll, maxScroll());
+}
+
 int Editor::scrollbarThumbHeight(int track) const {
-    if (lines.size() <= size_t(visibleRows())) return track;
-    return std::min(track, std::max(scaleUi(28), int(double(track) * visibleRows() / lines.size())));
+    size_t rows = totalVisualRows();
+    if (rows <= size_t(visibleRows())) return track;
+    return std::min(track, std::max(scaleUi(28), int(double(track) * visibleRows() / rows)));
 }
 
 void Editor::handleButtonPress(const EditorPointerEvent& event) {
@@ -811,7 +973,11 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
         }
         if (terminalVisible && event.x >= editorContentLeft() && event.y >= editorContentBottom() &&
             event.y < explorerContentBottom()) {
-            size_t maxScroll = terminalOutput.size() > size_t(4) ? terminalOutput.size() - 4 : 0;
+            if (event.control) {
+                changeUiFontSize(uiFontSize + (event.button == 4 ? 2 : -2));
+                return;
+            }
+            size_t maxScroll = maxTerminalScroll();
             if (event.button == 4) terminalScroll = std::min(maxScroll, terminalScroll + 3);
             else terminalScroll = terminalScroll > 3 ? terminalScroll - 3 : 0;
             dirty = true;
@@ -871,10 +1037,34 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
         dirty = true;
         return;
     }
+    int terminalTrackTop = terminalOutputTop();
+    int terminalTrackBottom = terminalOutputBottom();
+    if (terminalVisible && maxTerminalScroll() > 0 && event.x >= width - scrollbarWidthPx() &&
+        event.y >= terminalTrackTop && event.y < terminalTrackBottom) {
+        terminalFocused = true;
+        int track = std::max(1, terminalTrackBottom - terminalTrackTop);
+        int thumb = terminalScrollbarThumbHeight(track);
+        int travel = std::max(1, track - thumb);
+        int thumbTop = terminalTrackTop + int(double(terminalScroll) / maxTerminalScroll() * travel);
+        if (event.y >= thumbTop && event.y < thumbTop + thumb) {
+            draggingTerminalScrollbar = true;
+            terminalScrollbarGrabOffset = event.y - thumbTop;
+        } else {
+            int position = std::clamp(event.y - terminalTrackTop - thumb / 2, 0, travel);
+            terminalScroll = size_t(std::lround(double(position) / travel * maxTerminalScroll()));
+        }
+        dirty = true;
+        return;
+    }
     if (terminalVisible && event.x >= editorContentLeft() && event.y >= editorContentBottom() &&
         event.y < explorerContentBottom()) {
         terminalFocused = true;
         menuOpen = -1;
+        draggingTerminalSelection = true;
+        terminalSelectionActive = false;
+        updateTerminalSelection(event.x, event.y);
+        terminalSelectionAnchorLine = terminalSelectionEndLine;
+        terminalSelectionAnchorColumn = terminalSelectionEndColumn;
         dirty = true;
         return;
     }
@@ -924,8 +1114,14 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
                     horizontalScroll = std::min(horizontalScroll, maxHorizontalScroll());
                     ensureCaretHorizontallyVisible();
                 }
-                if (row == 7) explorerVisible = !explorerVisible;
-                if (row == 8) terminalVisible = !terminalVisible;
+                if (row == 7) {
+                    lineWrap = !lineWrap;
+                    scroll = visualRowForPosition(cursorLine, cursorColumn);
+                    ensureCaretVerticallyVisible();
+                    ensureCaretHorizontallyVisible();
+                }
+                if (row == 8) explorerVisible = !explorerVisible;
+                if (row == 9) terminalVisible = !terminalVisible;
             }
         }
         menuOpen = -1;
@@ -995,12 +1191,14 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
 void Editor::placeCaret(int x, int y) {
     int textTop = editorContentTop() + textPaddingPx();
     int localRow = std::max(0, y - textTop) / lineHeight;
-    cursorLine = std::min(scroll + size_t(localRow), lines.size() - 1);
+    auto position = visualRowPosition(scroll + size_t(localRow));
+    cursorLine = position.first;
     const std::string& line = lines[cursorLine];
-    float targetX = float(std::max(0, x - textContentLeft()) + horizontalScroll);
+    float targetX = float(std::max(0, x - textContentLeft()) + (lineWrap ? 0 : horizontalScroll));
     float advanceX = 0;
-    cursorColumn = 0;
-    while (cursorColumn < line.size()) {
+    cursorColumn = position.second;
+    size_t endColumn = wrappedSegmentEnd(cursorLine, cursorColumn);
+    while (cursorColumn < endColumn) {
         unsigned char ch = static_cast<unsigned char>(line[cursorColumn]);
         float advance = ch >= 32 && ch <= 126 ? float(glyphs[ch].advance) : float(fontSize) / 2.f;
         if (targetX < advanceX + advance / 2.f) break;
