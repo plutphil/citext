@@ -144,6 +144,9 @@ private:
     void drawText(const std::string& text, float x, float baseline, float r, float g, float b);
     void drawScrollbar();
     void drawStatusBar();
+    void drawTabCloseControl(size_t index, int tabLeft, int top);
+    void redrawSoftwareTabClose(size_t index);
+    void updateTabCloseHover(int x, int y);
     void drawMenus();
     void drawDockedPanels();
     void drawTabs();
@@ -153,6 +156,7 @@ private:
     void activateExplorerEntry(int row);
     void captureActiveTab();
     void restoreTab(size_t index);
+    void closeTab(size_t index);
     bool openDocument(const std::string& path);
     void adjustTabScroll();
     void runTerminalCommand();
@@ -281,6 +285,7 @@ private:
     mutable bool horizontalExtentDirty = true;
     size_t selectionAnchorLine = 0, selectionAnchorColumn = 0;
     int menuOpen = -1, hoveredMenu = -1, hoveredMenuItem = -1;
+    int hoveredTabClose = -1;
     int scrollbarGrabOffset = 0, horizontalScrollbarGrabOffset = 0;
     size_t explorerScroll = 0, terminalScroll = 0;
     int explorerWidth = kExplorerWidth, terminalHeight = kTerminalHeight;

@@ -966,10 +966,11 @@ void Editor::drawTabs() {
                  active ? 0.15f : 0.10f, active ? 0.17f : 0.11f, active ? 0.20f : 0.13f);
         std::string label = tabs[index].filePath.empty()
             ? "Untitled" : std::filesystem::u8path(tabs[index].filePath).filename().u8string();
-        size_t maxChars = size_t(std::max(4, (tabWidth - scaleUi(20)) / std::max(1, uiGlyphs['W'].advance)));
+        size_t maxChars = size_t(std::max(4, (tabWidth - scaleUi(48)) / std::max(1, uiGlyphs['W'].advance)));
         if (label.size() > maxChars) label = label.substr(0, maxChars - 3) + "...";
         drawText(label, float(x + scaleUi(10)), float(top + (tabBarHeight() - uiLineHeight) / 2 + uiAscent),
                  active ? 0.92f : 0.66f, active ? 0.94f : 0.70f, active ? 0.97f : 0.74f);
+        drawTabCloseControl(index, x, top);
         x += tabWidth;
     }
     if (navWidth > 0) {
@@ -979,4 +980,36 @@ void Editor::drawTabs() {
         drawText(">", float(tabAreaRight + scaleUi(19)), float(top + (tabBarHeight() - uiLineHeight) / 2 + uiAscent),
                  0.70f, 0.74f, 0.78f);
     }
+}
+
+void Editor::drawTabCloseControl(size_t index, int tabLeft, int top) {
+    if (index >= tabs.size()) return;
+    bool closeHovered = hoveredTabClose == int(index);
+    int buttonSize = scaleUi(22);
+    int buttonX = tabLeft + tabWidthPx() - scaleUi(28);
+    int buttonY = top + (tabBarHeight() - buttonSize) / 2;
+    drawRect(float(buttonX), float(buttonY), float(buttonSize), float(buttonSize),
+             closeHovered ? 0.88f : 0.42f, closeHovered ? 0.18f : 0.48f,
+             closeHovered ? 0.24f : 0.58f);
+    drawText("X", float(tabLeft + tabWidthPx() - scaleUi(22)),
+             float(top + (tabBarHeight() - uiLineHeight) / 2 + uiAscent),
+             1.f, 1.f, 1.f);
+}
+
+void Editor::redrawSoftwareTabClose(size_t index) {
+    if (!softwarePixels || index < tabScroll || index >= tabs.size()) return;
+    int tabWidth = tabWidthPx();
+    int tabLeft = editorContentLeft() + int(index - tabScroll) * tabWidth;
+    int tabAreaRight = width - tabNavigationWidth();
+    if (tabLeft + tabWidth > tabAreaRight) return;
+
+    int buttonSize = scaleUi(22);
+    int buttonX = tabLeft + tabWidth - scaleUi(28);
+    int top = menuBarHeight();
+    int buttonY = top + (tabBarHeight() - buttonSize) / 2;
+    bool active = index == activeTab;
+    fillSoftwareRect(buttonX, buttonY, buttonSize, buttonSize,
+                     active ? 0.15f : 0.10f, active ? 0.17f : 0.11f, active ? 0.20f : 0.13f);
+    drawTabCloseControl(index, tabLeft, top);
+    presentSoftware(buttonX, buttonY, buttonSize, buttonSize);
 }

@@ -133,6 +133,7 @@ void Editor::updatePointerCursor(int x, int y) {
 
 void Editor::handlePointerMove(int x, int y) {
     updatePointerCursor(x, y);
+    updateTabCloseHover(x, y);
     bool overEditor = x >= editorContentLeft() && x < width && y >= editorContentTop() && y < editorContentBottom();
     if (pointerOverEditorArea != overEditor) {
         pointerOverEditorArea = overEditor;
@@ -197,6 +198,30 @@ void Editor::handlePointerMove(int x, int y) {
             hoveredMenuItem = nextItem;
             dirty = true;
         }
+    }
+}
+
+void Editor::updateTabCloseHover(int x, int y) {
+    int nextTabClose = -1;
+    if (mode == Mode::Normal && y >= menuBarHeight() && y < editorContentTop() && x >= editorContentLeft()) {
+        int tabAreaRight = width - tabNavigationWidth();
+        int tabWidth = tabWidthPx();
+        if (x < tabAreaRight) {
+            size_t index = tabScroll + size_t((x - editorContentLeft()) / tabWidth);
+            int tabLeft = editorContentLeft() + int(index - tabScroll) * tabWidth;
+            if (index < tabs.size() && x >= tabLeft + tabWidth - scaleUi(30))
+                nextTabClose = int(index);
+        }
+    }
+    if (hoveredTabClose == nextTabClose) return;
+
+    int previousTabClose = hoveredTabClose;
+    hoveredTabClose = nextTabClose;
+    if (rendererBackend() == RendererBackend::Software && softwareReady && !dirty) {
+        if (previousTabClose >= 0) redrawSoftwareTabClose(size_t(previousTabClose));
+        if (nextTabClose >= 0) redrawSoftwareTabClose(size_t(nextTabClose));
+    } else {
+        dirty = true;
     }
 }
 
@@ -821,6 +846,24 @@ void Editor::restoreTab(size_t index) {
     adjustTabScroll();
     updateWindowTitle();
     dirty = true;
+}
+
+void Editor::closeTab(size_t index) {
+    if (index >= tabs.size()) return;
+    hoveredTabClose = -1;
+    captureActiveTab();
+    tabs.erase(tabs.begin() + index);
+    if (tabs.empty()) {
+        DocumentTab blankTab;
+        blankTab.lines.emplace_back("");
+        tabs.push_back(std::move(blankTab));
+        activeTab = 0;
+    } else if (index < activeTab) {
+        --activeTab;
+    } else if (index == activeTab) {
+        activeTab = std::min(index, tabs.size() - 1);
+    }
+    restoreTab(activeTab);
 }
 
 bool Editor::openDocument(const std::string& path) {

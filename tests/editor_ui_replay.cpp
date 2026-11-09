@@ -219,6 +219,26 @@ struct EditorTestAccess {
         require(editor.activeTab == 1 && editor.lines[0] == "!alpha", "switching tabs should preserve the first document edit");
         click(editor, editor.editorContentLeft() + tabWidth * 2 + 5, editor.menuBarHeight() + 10);
         require(editor.activeTab == 2 && editor.lines[0] == "?beta", "switching tabs should preserve the second document edit");
+        EditorTestAccess::render(editor);
+        int closePixelX = editor.editorContentLeft() + tabWidth * 3 - editor.scaleUi(28) + 2;
+        int closePixelY = editor.menuBarHeight() +
+                  (editor.tabBarHeight() - editor.scaleUi(22)) / 2 + 2;
+        size_t closePixelIndex = size_t(closePixelY) * size_t(width(editor)) + size_t(closePixelX);
+        unsigned int normalClosePixel = editor.softwarePixels[closePixelIndex];
+        int closeX = editor.editorContentLeft() + tabWidth * 3 - editor.scaleUi(15);
+        int tabY = editor.menuBarHeight() + 10;
+        movePointer(editor, closeX, tabY);
+        require(editor.hoveredTabClose == 2, "moving over the tab X should activate its hover state");
+        require(!editor.dirty && editor.softwarePixels[closePixelIndex] != normalClosePixel,
+            "hover entry should partially redraw the close square without a full-frame redraw");
+        movePointer(editor, editor.editorContentLeft() + tabWidth * 2 + 5, tabY);
+        require(editor.hoveredTabClose == -1, "moving away from the tab X should clear its hover state");
+        require(!editor.dirty, "hover exit should not schedule a full-frame redraw");
+        require(editor.softwarePixels[closePixelIndex] == normalClosePixel,
+            "hover exit should partially restore the close square");
+        click(editor, closeX, tabY);
+        require(editor.tabs.size() == 2 && editor.activeTab == 1 && editor.lines[0] == "!alpha",
+            "clicking a tab X should close it and activate the neighboring tab");
 
         const auto workspaceDirectory = outputDirectory / "many-files";
         std::filesystem::create_directories(workspaceDirectory / "nested-folder");
@@ -256,6 +276,7 @@ struct EditorTestAccess {
 
     static void render(Editor& editor) {
         editor.lastFrameMs = 0.0;
+        editor.partialRedrawLine = -1;
         editor.dirty = true;
         require(editor.renderIfDirty(), "software frame should render");
     }

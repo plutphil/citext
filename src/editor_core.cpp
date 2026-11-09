@@ -492,6 +492,7 @@ int Editor::run() {
     bool open = true;
     auto updatePointerArea = [&](int x, int y) {
         updatePointerCursor(x, y);
+        updateTabCloseHover(x, y);
         bool overEditor = x >= editorContentLeft() && x < width && y >= editorContentTop() && y < editorContentBottom();
         if (pointerOverEditorArea != overEditor) {
             pointerOverEditorArea = overEditor;
@@ -564,11 +565,7 @@ int Editor::run() {
                 updatePointerArea(event.xcrossing.x, event.xcrossing.y);
                 break;
             case LeaveNotify:
-                updatePointerCursor(-1, -1);
-                if (pointerOverEditorArea) {
-                    pointerOverEditorArea = false;
-                    dirty = true;
-                }
+                updatePointerArea(-1, -1);
                 break;
             case MotionNotify:
                 if (draggingHorizontalScrollbar) {
@@ -865,7 +862,11 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
             else if (tabScroll + visibleTabCount() < tabs.size()) ++tabScroll;
         } else {
             size_t index = tabScroll + size_t((event.x - editorContentLeft()) / tabWidth);
-            if (index < tabs.size()) restoreTab(index);
+            if (index < tabs.size()) {
+                int tabLeft = editorContentLeft() + int(index - tabScroll) * tabWidth;
+                if (event.x >= tabLeft + tabWidth - scaleUi(30)) closeTab(index);
+                else restoreTab(index);
+            }
         }
         dirty = true;
         return;
