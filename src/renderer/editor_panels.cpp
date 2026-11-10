@@ -13,8 +13,8 @@ void Editor::drawScrollbar() {
         int travel = std::max(0, track - thumb);
         int y = top + int(double(scroll) / maxScroll() * travel);
         int barWidth = scrollbarWidthPx();
-        drawRect(float(width - barWidth), float(top), float(barWidth), float(track), 0.10f, 0.11f, 0.13f);
-        drawRect(float(width - barWidth + scaleUi(3)), float(y), float(barWidth - scaleUi(6)), float(thumb),
+        drawRect(float(editorContentRight() - barWidth), float(top), float(barWidth), float(track), 0.10f, 0.11f, 0.13f);
+        drawRect(float(editorContentRight() - barWidth + scaleUi(3)), float(y), float(barWidth - scaleUi(6)), float(thumb),
                  draggingScrollbar ? 0.62f : 0.38f, draggingScrollbar ? 0.67f : 0.42f,
                  draggingScrollbar ? 0.74f : 0.49f);
     }
@@ -137,14 +137,15 @@ void Editor::drawModal() {
     int closeX = px + panelWidth - scaleUi(36);
     drawRect(float(closeX), float(py + scaleUi(4)), float(closeSize), float(closeSize), 0.20f, 0.22f, 0.26f);
     drawText("X", float(closeX + scaleUi(9)), baselineIn(py + scaleUi(4), closeSize), fg[0], fg[1], fg[2]);
-    const char* names[] = {"Font size", "Tab width", "Blinking caret", "Highlight current line", "UI zoom", "UI font size", "Caret width", "Scrollbar width", "Text padding", "Line numbers", "Active renderer", "Renderer next launch", "File dialog"};
+    const char* names[] = {"Font size", "Tab width", "Blinking caret", "Highlight current line", "UI zoom", "UI font size", "Caret width", "Scrollbar width", "Text padding", "Line numbers", "Active renderer", "Renderer next launch", "File dialog", "Layout"};
     std::string values[] = {std::to_string(fontSize), std::to_string(tabWidth), blinkEnabled ? "On" : "Off",
                             highlightLine ? "On" : "Off", std::to_string(uiZoomPercent) + "%",
                             std::to_string(uiFontSize) + " px", std::to_string(caretWidth) + " px",
                             std::to_string(scrollbarWidth) + " px", std::to_string(textPadding) + " px",
                             lineNumbers ? "On" : "Off",
                             rendererBackend() == RendererBackend::Software ? "Software" : "OpenGL",
-                            preferredSoftware ? "Software" : "OpenGL", internalFileDialog ? "Internal" : "Native"};
+                            preferredSoftware ? "Software" : "OpenGL", internalFileDialog ? "Internal" : "Native",
+                            threeColumnLayout ? "Three columns" : "Current"};
     for (int i = 0; i < kSettingsRows; ++i) {
         int top = py + scaleUi(48) + i * rowHeight;
         if (i == settingsRow)

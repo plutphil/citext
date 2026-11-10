@@ -103,6 +103,7 @@ struct EditorTestAccess {
     static int width(const Editor& editor) { return editor.width; }
     static int height(const Editor& editor) { return editor.height; }
     static void stopCaretBlink(Editor& editor) { editor.blinkEnabled = false; }
+    static void useCurrentLayout(Editor& editor) { editor.threeColumnLayout = false; }
     static void verifyFallbackPixels(Editor& editor) {
         const Glyph& fallback = editor.uiGlyphs[127];
         require(fallback.width > 0 && fallback.height > 0, "fallback should have a visible bitmap");
@@ -134,6 +135,28 @@ struct EditorTestAccess {
             editor.pollTerminalOutput();
             for (const std::string& line : editor.terminalOutput)
                 if (line.find(expected) != std::string::npos) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    }
+
+    static bool waitForExtraTerminalText(Editor& editor, const std::string& expected) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            editor.pollExtraTerminalOutput();
+            for (const std::string& line : editor.extraTerminalSession.output)
+                if (line.find(expected) != std::string::npos) return true;
+            if (editor.extraTerminalSession.currentLine.find(expected) != std::string::npos) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return false;
+    }
+
+    static bool waitForExtraTerminalScreenMode(Editor& editor, bool enabled) {
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline) {
+            editor.pollExtraTerminalOutput();
+            if (editor.extraTerminalSession.screenMode == enabled) return true;
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
         return false;
@@ -243,6 +266,7 @@ struct EditorTestAccess {
         setenv("XDG_CONFIG_HOME", testConfig.c_str(), 1);
     #endif
         Editor editor(inputPath, true, false);
+        EditorTestAccess::useCurrentLayout(editor);
         require(editor.initializeWindow(), "test editor window should initialize");
     #ifndef _WIN32
         require(editor.terminalMasterFd >= 0, "visible terminal should start Bash without keyboard input");
@@ -405,10 +429,20 @@ struct EditorTestAccess {
         require(editor.maxTerminalScroll() > 0, "long terminal output should have a scrollbar");
         int trackX = editor.width - editor.scrollbarWidthPx() + editor.scaleUi(8);
         int trackTop = editor.terminalOutputTop();
+        int trackBottom = editor.terminalOutputBottom();
+        int thumbHeight = editor.terminalScrollbarThumbHeight(trackBottom - trackTop);
+        size_t maxTerminalScroll = editor.maxTerminalScroll();
         editor.handleButtonPress({trackX, trackTop + 1, 1, false, false});
-        editor.handlePointerMove(trackX, editor.terminalOutputBottom() - 2);
+        require(editor.terminalScroll == maxTerminalScroll,
+            "terminal scrollbar top should select the oldest output");
+        editor.handleButtonPress({trackX, trackBottom - 2, 1, false, false});
+        require(editor.terminalScroll == 0,
+            "terminal scrollbar bottom should select the newest output");
+        editor.handleButtonPress({trackX, trackBottom - thumbHeight / 2, 1, false, false});
+        editor.handlePointerMove(trackX, trackTop + thumbHeight / 2);
         editor.cancelPointerDrag();
-        require(editor.terminalScroll > 0, "terminal scrollbar thumb should drag through output");
+        require(editor.terminalScroll == maxTerminalScroll,
+            "terminal scrollbar thumb should drag from newest to oldest output");
 
         int tuiOriginalExplorerWidth = editor.explorerWidthPx();
         int tuiOriginalTerminalHeight = editor.terminalHeightPx();
@@ -538,6 +572,49 @@ struct EditorTestAccess {
             "internal file dialog should show workspace entries");
         capture(editor, outputDirectory, "10-internal-dialog");
         editor.handleModalKey(EditorKey::Escape, "");
+
+        click(editor, 30, 14);
+        click(editor, 30, EditorTestAccess::menuBarHeight(editor) +
+                   3 * EditorTestAccess::menuItemHeight(editor) + 8);
+        require(editor.mode == Editor::Mode::Settings, "File menu should open Settings");
+        int settingsWidth = editor.scaleUi(400), settingsHeight = editor.scaleUi(572);
+        int settingsLeft = (editor.width - settingsWidth) / 2;
+        int settingsTop = (editor.height - settingsHeight) / 2;
+        int layoutRowTop = settingsTop + editor.scaleUi(48) + 13 * editor.scaleUi(36);
+        click(editor, settingsLeft + settingsWidth - editor.scaleUi(40),
+              layoutRowTop + editor.scaleUi(18));
+        require(editor.threeColumnLayout, "Settings should select the Three columns layout");
+        click(editor, settingsLeft + settingsWidth - editor.scaleUi(20), settingsTop + editor.scaleUi(16));
+        require(editor.editorContentRight() < editor.width && editor.extraTerminalWidthPx() > 0,
+            "three-column layout should reserve a distinct right terminal column");
+        click(editor, editor.editorContentRight() + editor.scaleUi(20), editor.editorContentTop() + editor.scaleUi(50));
+        require(editor.extraTerminalFocused, "clicking the third column should focus its shell");
+    #ifndef _WIN32
+        require(editor.extraTerminalSession.masterFd >= 0, "clicking the third column should keep its PTY live");
+    #endif
+            require(editor.mode == Editor::Mode::Normal, "closing Settings should restore normal input mode");
+        EditorTestAccess::sendText(editor, "echo EXTRA_TERMINAL_PROBE\n");
+        #ifdef _WIN32
+        require(std::find(editor.extraTerminalSession.output.begin(), editor.extraTerminalSession.output.end(),
+                  "EXTRA_TERMINAL_PROBE") != editor.extraTerminalSession.output.end(),
+            "the third-column terminal should execute commands independently");
+        #else
+        require(EditorTestAccess::waitForExtraTerminalText(editor, "EXTRA_TERMINAL_PROBE"),
+            "the third-column shell should run commands independently");
+        require(std::none_of(editor.terminalOutput.begin(), editor.terminalOutput.end(),
+                             [](const std::string& line) { return line.find("EXTRA_TERMINAL_PROBE") != std::string::npos; }),
+            "the second shell output should not leak into the primary terminal");
+        EditorTestAccess::sendText(editor, "printf '\\033[?1049h\\033[2J\\033[3;5H\\033[32mSECOND_TUI\\033[0m'\n");
+        require(EditorTestAccess::waitForExtraTerminalScreenMode(editor, true),
+            "the second terminal should use the primary ANSI alternate-screen parser");
+        require(editor.extraTerminalSession.screen[2].find(U"SECOND_TUI") != std::u32string::npos &&
+            editor.extraTerminalSession.screenColors[2][4] == 2,
+            "the second terminal should preserve cursor-positioned ANSI color output");
+        EditorTestAccess::sendText(editor, "printf '\\033[?1049l'\n");
+        require(EditorTestAccess::waitForExtraTerminalScreenMode(editor, false),
+            "the second terminal should exit alternate-screen mode through the shared parser");
+        #endif
+        capture(editor, outputDirectory, "11-three-column-layout");
     #ifdef _WIN32
         _putenv_s("APPDATA", hadConfig ? savedConfig.c_str() : "");
     #else

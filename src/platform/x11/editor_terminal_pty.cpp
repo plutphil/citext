@@ -111,6 +111,7 @@ bool Editor::startTerminalShell() {
 }
 
 void Editor::resizeTerminal() {
+    if (!extraTerminalSessionActive) resizeExtraTerminal();
     if (terminalMasterFd < 0) return;
     const unsigned short rows = static_cast<unsigned short>(std::clamp(terminalVisibleRows(), 1, 200));
     const unsigned short columns = static_cast<unsigned short>(terminalColumns());
@@ -120,6 +121,40 @@ void Editor::resizeTerminal() {
     if (ioctl(terminalMasterFd, TIOCSWINSZ, &size) == 0) {
         if (terminalScreenMode) enterTerminalScreen();
     }
+}
+
+bool Editor::startExtraTerminalShell() {
+    bool started = false;
+    withExtraTerminalSession([&] { started = startTerminalShell(); });
+    return started;
+}
+
+void Editor::resizeExtraTerminal() {
+    withExtraTerminalSession([&] { resizeTerminal(); });
+}
+
+void Editor::writeExtraTerminalInput(const std::string& input) {
+    withExtraTerminalSession([&] { writeTerminalInput(input); });
+}
+
+void Editor::flushExtraTerminalInput() {
+    withExtraTerminalSession([&] { flushTerminalInput(); });
+}
+
+void Editor::pollExtraTerminalOutput() {
+    withExtraTerminalSession([&] { pollTerminalOutput(); });
+}
+
+void Editor::stopExtraTerminalShell() {
+    withExtraTerminalSession([&] { stopTerminalShell(); });
+}
+
+bool Editor::handleExtraTerminalKey(const EditorKeyEvent& event) {
+    if (event.control && event.shift && event.key == static_cast<EditorKey>('V'))
+        clipboardPasteToExtraTerminal = true;
+    bool handled = false;
+    withExtraTerminalSession([&] { handled = handleTerminalKey(event); });
+    return handled;
 }
 
 void Editor::writeTerminalInput(const std::string& input) {

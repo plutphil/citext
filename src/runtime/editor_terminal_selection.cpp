@@ -51,7 +51,8 @@ void Editor::updateTerminalSelection(int x, int y) {
 #else
     const std::string& line = lineIndex < terminalOutput.size() ? terminalOutput[lineIndex] : terminalCurrentLine;
 #endif
-    int cursorX = x - (editorContentLeft() + scaleUi(12));
+    int terminalLeft = extraTerminalSessionActive ? editorContentRight() : editorContentLeft();
+    int cursorX = x - (terminalLeft + scaleUi(12));
     size_t column = 0;
     int advance = 0;
     while (column < line.size()) {

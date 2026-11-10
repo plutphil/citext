@@ -5,7 +5,8 @@
 
 void Editor::drawDockedPanels() {
     const float fg[3] = {0.88f, 0.91f, 0.94f};
-    if (explorerVisible) {
+    if (threeColumnLayout && !drawingExtraTerminalPanel) drawExtraTerminalPanel();
+    if (explorerVisible && !drawingExtraTerminalPanel) {
         int panelWidth = explorerWidthPx();
         int top = menuBarHeight();
         int bottom = explorerContentBottom();
@@ -55,14 +56,19 @@ void Editor::drawDockedPanels() {
         }
     }
 
-    if (terminalVisible) {
-        int left = editorContentLeft();
-        int top = editorContentBottom();
-        int panelHeight = terminalHeightPx();
-        int panelWidth = std::max(1, width - left);
+    if (terminalVisible || drawingExtraTerminalPanel) {
+        int left = drawingExtraTerminalPanel ? editorContentRight() : editorContentLeft();
+        int top = drawingExtraTerminalPanel ? editorContentTop() : editorContentBottom();
+        int panelHeight = drawingExtraTerminalPanel ? explorerContentBottom() - top : terminalHeightPx();
+        int panelWidth = drawingExtraTerminalPanel ? extraTerminalWidthPx()
+            : std::max(1, editorContentRight() - left);
         drawRect(float(left), float(top), float(panelWidth), float(panelHeight), 0.07f, 0.08f, 0.10f);
-        drawRect(float(left), float(top), float(panelWidth), float(scaleUi(2)), 0.24f, 0.27f, 0.30f);
-        drawText("TERMINAL", float(left + scaleUi(10)), float(top + uiAscent + scaleUi(8)), fg[0], fg[1], fg[2]);
+        drawRect(float(left), float(top), float(panelWidth), float(scaleUi(2)),
+             drawingExtraTerminalPanel && extraTerminalFocused ? 0.38f : 0.24f,
+             drawingExtraTerminalPanel && extraTerminalFocused ? 0.67f : 0.27f,
+             drawingExtraTerminalPanel && extraTerminalFocused ? 0.74f : 0.30f);
+        drawText(drawingExtraTerminalPanel ? "TERMINAL 2" : "TERMINAL",
+             float(left + scaleUi(10)), float(top + uiAscent + scaleUi(8)), fg[0], fg[1], fg[2]);
         int outputTop = terminalOutputTop();
         int outputBottom = terminalOutputBottom();
         int rowHeight = std::max(1, uiLineHeight + scaleUi(3));
@@ -192,14 +198,17 @@ void Editor::drawDockedPanels() {
 #else
     if (maxTerminalScroll() > 0) {
 #endif
-            int trackLeft = width - scrollbarWidthPx();
+            int trackLeft = left + panelWidth - scrollbarWidthPx();
             int trackHeight = std::max(1, outputBottom - outputTop);
             int thumbHeight = terminalScrollbarThumbHeight(trackHeight);
             int travel = std::max(0, trackHeight - thumbHeight);
-            int thumbTop = outputTop + int(double(terminalScroll) / maxTerminalScroll() * travel);
+            size_t maxScroll = maxTerminalScroll();
+            size_t scrollFromTop = maxScroll - std::min(terminalScroll, maxScroll);
+            int thumbTop = outputTop + int(double(scrollFromTop) / maxScroll * travel);
             drawRect(float(trackLeft), float(outputTop), float(scrollbarWidthPx()), float(trackHeight),
-                     0.07f, 0.08f, 0.10f);
-            drawRect(float(trackLeft + scaleUi(6)), float(thumbTop), float(scaleUi(6)), float(thumbHeight),
+                     0.10f, 0.11f, 0.13f);
+            drawRect(float(trackLeft + scaleUi(3)), float(thumbTop),
+                     float(scrollbarWidthPx() - scaleUi(6)), float(thumbHeight),
                      draggingTerminalScrollbar ? 0.62f : 0.38f,
                      draggingTerminalScrollbar ? 0.67f : 0.42f,
                      draggingTerminalScrollbar ? 0.74f : 0.49f);
@@ -207,15 +216,25 @@ void Editor::drawDockedPanels() {
     }
 }
 
+void Editor::drawExtraTerminalPanel() {
+    withExtraTerminalSession([&] {
+        bool previous = drawingExtraTerminalPanel;
+        drawingExtraTerminalPanel = true;
+        terminalFocused = extraTerminalFocused;
+        drawDockedPanels();
+        drawingExtraTerminalPanel = previous;
+    });
+}
+
 void Editor::drawTabs() {
     int left = editorContentLeft();
     int top = menuBarHeight();
-    int right = width;
+    int right = editorContentRight();
     int navWidth = tabNavigationWidth();
     int tabAreaRight = std::max(left + scaleUi(1), right - navWidth);
     size_t firstTab = std::min(tabScroll, tabs.empty() ? size_t(0) : tabs.size() - 1);
     int tabWidth = tabWidthPx();
-    drawRect(float(left), float(top), float(width - left), float(tabBarHeight()), 0.08f, 0.09f, 0.11f);
+    drawRect(float(left), float(top), float(editorContentRight() - left), float(tabBarHeight()), 0.08f, 0.09f, 0.11f);
     int x = left;
     for (size_t index = firstTab; index < tabs.size() && x + tabWidth <= tabAreaRight; ++index) {
         bool active = index == activeTab;

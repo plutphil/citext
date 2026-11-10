@@ -30,7 +30,9 @@ void Editor::pasteClipboard() {
                 std::string text(size_t(byteCount), '\0');
                 WideCharToMultiByte(CP_UTF8, 0, wideText, -1, text.data(), byteCount, nullptr, nullptr);
                 text.resize(size_t(byteCount - 1));
-                if (clipboardPasteToTerminal) {
+                if (clipboardPasteToExtraTerminal) {
+                    terminalInput += text;
+                } else if (clipboardPasteToTerminal) {
                     terminalInput += text;
                 } else {
                     insertText(text);
@@ -43,4 +45,5 @@ void Editor::pasteClipboard() {
     }
     CloseClipboard();
     clipboardPasteToTerminal = false;
+    clipboardPasteToExtraTerminal = false;
 }

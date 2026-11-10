@@ -32,10 +32,11 @@ Editor::PointerCursor Editor::pointerCursorAt(int x, int y) const {
         return PointerCursor::ResizeHorizontal;
     if (draggingTerminalSplitter || (menuOpen < 0 && terminalVisible &&
         std::abs(y - editorContentBottom()) <= scaleUi(5) && x >= editorContentLeft() &&
-        x < width - scrollbarWidthPx()))
+        x < editorContentRight() - scrollbarWidthPx()))
         return PointerCursor::ResizeVertical;
     if (draggingTerminalScrollbar || (menuOpen < 0 && terminalVisible && maxTerminalScroll() > 0 &&
-        x >= width - scrollbarWidthPx() && x < width && y >= terminalOutputTop() && y < terminalOutputBottom()))
+        x >= editorContentRight() - scrollbarWidthPx() && x < editorContentRight() &&
+        y >= terminalOutputTop() && y < terminalOutputBottom()))
         return PointerCursor::Hand;
     if (draggingSelection) return PointerCursor::Text;
 
@@ -60,23 +61,30 @@ Editor::PointerCursor Editor::pointerCursorAt(int x, int y) const {
         }
         return PointerCursor::Arrow;
     }
-    if (y >= menuBarHeight() && y < editorContentTop() && x >= editorContentLeft()) {
-        int tabAreaRight = width - tabNavigationWidth();
+    if (y >= menuBarHeight() && y < editorContentTop() && x >= editorContentLeft() && x < editorContentRight()) {
+        int tabAreaRight = editorContentRight() - tabNavigationWidth();
         if (x >= tabAreaRight) return PointerCursor::Hand;
         size_t index = tabScroll + size_t((x - editorContentLeft()) / tabWidthPx());
         return index < tabs.size() ? PointerCursor::Hand : PointerCursor::Arrow;
     }
-    if (terminalVisible && x >= editorContentLeft() && y >= editorContentBottom() &&
+    if (threeColumnLayout && x >= editorContentRight() &&
+        y >= editorContentTop() + scaleUi(32) && x >= width - scrollbarWidthPx() && x < width &&
+        y < explorerContentBottom() - scaleUi(6) &&
+        maxExtraTerminalScroll() > 0) return PointerCursor::Hand;
+    if (threeColumnLayout && x >= editorContentRight() && y >= editorContentTop() &&
+        y < height - statusBarHeight()) return PointerCursor::Text;
+    if (terminalVisible && x >= editorContentLeft() && x < editorContentRight() && y >= editorContentBottom() &&
         y < explorerContentBottom())
         return PointerCursor::Text;
-    if (x >= editorContentLeft() && x < width - scrollbarWidthPx() &&
+    if (x >= editorContentLeft() && x < editorContentRight() - scrollbarWidthPx() &&
         y >= editorContentTop() && y < editorContentBottom()) {
         if (maxHorizontalScroll() > 0 && y >= horizontalScrollbarTop()) return PointerCursor::Hand;
         return PointerCursor::Text;
     }
     int scrollbarTop = editorContentTop() + 4;
     int scrollbarTrack = std::max(1, editorContentBottom() - scrollbarTop - scaleUi(8) - horizontalScrollbarHeight());
-    if (maxScroll() > 0 && x >= width - scrollbarWidthPx() && y >= scrollbarTop &&
+    if (maxScroll() > 0 && x >= editorContentRight() - scrollbarWidthPx() && x < editorContentRight() &&
+        y >= scrollbarTop &&
         y < scrollbarTop + scrollbarTrack)
         return PointerCursor::Hand;
     return PointerCursor::Arrow;
@@ -106,13 +114,25 @@ void Editor::handlePointerMove(int x, int y) {
         int position = std::clamp(y - top - scrollbarGrabOffset, 0, travel);
         scroll = size_t(std::lround(double(position) / travel * maxScroll()));
         dirty = true;
+    } else if (draggingTerminalScrollbar && draggingExtraTerminalScrollbar) {
+        withExtraTerminalSession([&] {
+            int trackTop = terminalOutputTop();
+            int track = std::max(1, terminalOutputBottom() - trackTop);
+            int thumb = terminalScrollbarThumbHeight(track);
+            int travel = std::max(1, track - thumb);
+            int position = std::clamp(y - trackTop - terminalScrollbarGrabOffset, 0, travel);
+            size_t maximum = maxTerminalScroll();
+            terminalScroll = maximum - size_t(std::lround(double(position) / travel * maximum));
+        });
+        dirty = true;
     } else if (draggingTerminalScrollbar) {
         int trackTop = terminalOutputTop();
         int track = std::max(1, terminalOutputBottom() - trackTop);
         int thumb = terminalScrollbarThumbHeight(track);
         int travel = std::max(1, track - thumb);
         int position = std::clamp(y - trackTop - terminalScrollbarGrabOffset, 0, travel);
-        terminalScroll = size_t(std::lround(double(position) / travel * maxTerminalScroll()));
+        size_t maxScroll = maxTerminalScroll();
+        terminalScroll = maxScroll - size_t(std::lround(double(position) / travel * maxScroll));
         dirty = true;
     } else if (draggingExplorerSplitter) {
         int pixels = std::clamp(x, scaleUi(140), maxExplorerWidthPx());
@@ -133,6 +153,8 @@ void Editor::handlePointerMove(int x, int y) {
         int position = std::clamp(y - trackTop - explorerScrollbarGrabOffset, 0, travel);
         explorerScroll = size_t(std::lround(double(position) / travel * maxExplorerScroll()));
         dirty = true;
+    } else if (draggingExtraTerminalSelection) {
+        withExtraTerminalSession([&] { updateTerminalSelection(x, y); });
     } else if (draggingTerminalSelection) {
         updateTerminalSelection(x, y);
     } else if (draggingSelection) {
@@ -190,7 +212,10 @@ void Editor::updateTabCloseHover(int x, int y) {
 
 void Editor::cancelPointerDrag() {
     if (draggingScrollbar || draggingHorizontalScrollbar || draggingSelection || draggingExplorerSplitter ||
-        draggingTerminalSplitter || draggingExplorerScrollbar || draggingTerminalSelection || draggingTerminalScrollbar) dirty = true;
+        draggingTerminalSplitter || draggingExplorerScrollbar || draggingTerminalSelection || draggingTerminalScrollbar ||
+        draggingExtraTerminalSelection || draggingExtraTerminalScrollbar) dirty = true;
+    if (draggingExtraTerminalSelection)
+        withExtraTerminalSession([&] { draggingTerminalSelection = false; });
     draggingScrollbar = false;
     draggingHorizontalScrollbar = false;
     draggingSelection = false;
@@ -199,4 +224,6 @@ void Editor::cancelPointerDrag() {
     draggingExplorerScrollbar = false;
     draggingTerminalSelection = false;
     draggingTerminalScrollbar = false;
+    draggingExtraTerminalSelection = false;
+    draggingExtraTerminalScrollbar = false;
 }

@@ -49,6 +49,7 @@ void Editor::handleSelectionEvent(XEvent& event) {
             } else {
                 awaitingClipboard = false;
                 clipboardPasteToTerminal = false;
+                clipboardPasteToExtraTerminal = false;
             }
             return;
         }
@@ -61,15 +62,17 @@ void Editor::handleSelectionEvent(XEvent& event) {
                                         &itemCount, &bytesAfter, &data);
         if (status == Success && data && actualFormat == 8 && itemCount > 0) {
             std::string text(reinterpret_cast<char*>(data), itemCount);
-            if (clipboardPasteToTerminal) writeTerminalInput(text);
+            if (clipboardPasteToExtraTerminal) writeExtraTerminalInput(text);
+            else if (clipboardPasteToTerminal) writeTerminalInput(text);
             else insertText(text);
         }
         if (data) XFree(data);
         awaitingClipboard = false;
-        if (!clipboardPasteToTerminal) {
+        if (!clipboardPasteToTerminal && !clipboardPasteToExtraTerminal) {
             ensureCaretVerticallyVisible();
         }
         clipboardPasteToTerminal = false;
+        clipboardPasteToExtraTerminal = false;
         dirty = true;
     }
 }

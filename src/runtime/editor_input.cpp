@@ -12,6 +12,7 @@ bool Editor::handleKey(const EditorKeyEvent& event) {
     bool shift = event.shift;
     bool alt = event.alt;
     if (mode != Mode::Normal) return handleModalKey(key, event.text);
+    if (extraTerminalFocused) return handleExtraTerminalKey(event);
     if (terminalFocused) return handleTerminalKey(event);
     if (control && key == static_cast<EditorKey>('Q')) return false;
     if (control && alt && (key == static_cast<EditorKey>('+') || key == static_cast<EditorKey>('=') || key == EditorKey::Add)) {

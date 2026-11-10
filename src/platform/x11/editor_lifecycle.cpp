@@ -17,6 +17,7 @@ using namespace std::chrono;
 
 Editor::~Editor() {
     stopTerminalShell();
+    stopExtraTerminalShell();
 #if EDITOR_ENABLE_OPENGL
     if (display && context) {
         glXMakeCurrent(display, None, nullptr);
@@ -106,6 +107,7 @@ int Editor::run() {
     while (open) {
         pollFileDialog();
         pollTerminalOutput();
+        pollExtraTerminalOutput();
         auto remaining = nextBlink - Clock::now();
         if (remaining <= Clock::duration::zero()) {
             nextBlink = Clock::now() + milliseconds(500);
@@ -131,9 +133,14 @@ int Editor::run() {
                 FD_SET(terminalMasterFd, &input);
                 maxFd = std::max(maxFd, terminalMasterFd);
             }
+            if (extraTerminalSession.masterFd >= 0) {
+                FD_SET(extraTerminalSession.masterFd, &input);
+                maxFd = std::max(maxFd, extraTerminalSession.masterFd);
+            }
             int ready = select(maxFd + 1, &input, nullptr, nullptr, &timeout);
             if (ready <= 0) continue;
             pollTerminalOutput();
+            pollExtraTerminalOutput();
             if (!XPending(display)) continue;
         }
         XEvent event;
@@ -176,6 +183,10 @@ int Editor::run() {
                     draggingHorizontalScrollbar = false;
                     draggingSelection = false;
                     draggingTerminalSelection = false;
+                    if (draggingExtraTerminalSelection)
+                        withExtraTerminalSession([&] { draggingTerminalSelection = false; });
+                    draggingExtraTerminalSelection = false;
+                    draggingExtraTerminalScrollbar = false;
                     draggingExplorerSplitter = false;
                     draggingTerminalSplitter = false;
                     draggingExplorerScrollbar = false;
@@ -206,14 +217,28 @@ int Editor::run() {
                     int position = std::clamp(event.xmotion.y - top - scrollbarGrabOffset, 0, travel);
                     scroll = size_t(std::lround(double(position) / travel * maxScroll()));
                     dirty = true;
+                } else if (draggingTerminalScrollbar && draggingExtraTerminalScrollbar) {
+                    withExtraTerminalSession([&] {
+                        int trackTop = terminalOutputTop();
+                        int track = std::max(1, terminalOutputBottom() - trackTop);
+                        int thumb = terminalScrollbarThumbHeight(track);
+                        int travel = std::max(1, track - thumb);
+                        int position = std::clamp(event.xmotion.y - trackTop - terminalScrollbarGrabOffset, 0, travel);
+                        size_t maximum = maxTerminalScroll();
+                        terminalScroll = maximum - size_t(std::lround(double(position) / travel * maximum));
+                    });
+                    dirty = true;
                 } else if (draggingTerminalScrollbar) {
                     int trackTop = terminalOutputTop();
                     int track = std::max(1, terminalOutputBottom() - trackTop);
                     int thumb = terminalScrollbarThumbHeight(track);
                     int travel = std::max(1, track - thumb);
                     int position = std::clamp(event.xmotion.y - trackTop - terminalScrollbarGrabOffset, 0, travel);
-                    terminalScroll = size_t(std::lround(double(position) / travel * maxTerminalScroll()));
+                    size_t maxScroll = maxTerminalScroll();
+                    terminalScroll = maxScroll - size_t(std::lround(double(position) / travel * maxScroll));
                     dirty = true;
+                } else if (draggingExtraTerminalSelection) {
+                    withExtraTerminalSession([&] { updateTerminalSelection(event.xmotion.x, event.xmotion.y); });
                 } else if (draggingTerminalSelection) {
                     updateTerminalSelection(event.xmotion.x, event.xmotion.y);
                 } else if (draggingSelection) {

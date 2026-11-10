@@ -29,6 +29,19 @@ bool Editor::handleTerminalKey(const EditorKeyEvent& event) {
 }
 
 void Editor::resizeTerminal() {}
+void Editor::resizeExtraTerminal() {}
+
+bool Editor::handleExtraTerminalKey(const EditorKeyEvent& event) {
+    if (event.key == EditorKey::Escape) {
+        extraTerminalFocused = false;
+        return true;
+    }
+    if (event.control && event.shift && event.key == static_cast<EditorKey>('V'))
+        clipboardPasteToExtraTerminal = true;
+    bool handled = false;
+    withExtraTerminalSession([&] { handled = handleTerminalKey(event); });
+    return handled;
+}
 
 void Editor::runTerminalCommand() {
     std::string command = terminalInput;

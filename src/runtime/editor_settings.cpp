@@ -106,6 +106,16 @@ void Editor::adjustSetting(int row, int delta) {
         preferredSoftware = !preferredSoftware;
 #endif
     } else if (row == 12) internalFileDialog = !internalFileDialog;
+        else if (row == 13) {
+        threeColumnLayout = !threeColumnLayout;
+        extraTerminalFocused = false;
+    #ifndef _WIN32
+        if (threeColumnLayout && !startExtraTerminalShell()) extraTerminalSession.output.emplace_back("Unable to start Bash");
+    #endif
+        resizeTerminal();
+        resizeExtraTerminal();
+        horizontalScroll = std::min(horizontalScroll, maxHorizontalScroll());
+        }
     dirty = true;
     if (row != 0 && row != 4 && row != 5) savePreferences();
 }

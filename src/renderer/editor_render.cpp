@@ -122,7 +122,7 @@ void Editor::drawLine(size_t row, bool& blockComment, size_t visualRow, size_t s
     if (row == cursorLine && highlightLine && menuOpen < 0 &&
         (!wrappedDraw || visualRowForPosition(cursorLine, cursorColumn) == visualRow))
         drawRect(float(editorContentLeft()), float(editorContentTop() + textPaddingPx() + (displayRow - scroll) * lineHeight),
-               float(width - scrollbarWidthPx() - editorContentLeft()), float(lineHeight), 0.13f, 0.13f, 0.13f);
+               float(editorContentRight() - scrollbarWidthPx() - editorContentLeft()), float(lineHeight), 0.13f, 0.13f, 0.13f);
     float baseline = float((displayRow - scroll) * lineHeight + editorContentTop() + ascent + textPaddingPx());
     int rowTop = editorContentTop() + textPaddingPx() + int(displayRow - scroll) * lineHeight;
 #if EDITOR_ENABLE_OPENGL
@@ -133,7 +133,7 @@ void Editor::drawLine(size_t row, bool& blockComment, size_t visualRow, size_t s
 #endif
     std::vector<int> colors = syntaxColors(lines[row], blockComment);
     int textLeft = textContentLeft();
-    int textRight = width - scrollbarWidthPx() - textPaddingPx();
+    int textRight = editorContentRight() - scrollbarWidthPx() - textPaddingPx();
     float x = float(textLeft - (wrappedDraw ? 0 : horizontalScroll));
     size_t startLine = selectionAnchorLine, startColumn = selectionAnchorColumn;
     size_t endLine = cursorLine, endColumn = cursorColumn;
@@ -194,7 +194,7 @@ void Editor::drawLine(size_t row, bool& blockComment, size_t visualRow, size_t s
 #endif
         }
         x += advance;
-        if (x >= width - scrollbarWidthPx() - textPaddingPx()) break;
+        if (x >= editorContentRight() - scrollbarWidthPx() - textPaddingPx()) break;
     }
     if (hasSelection() && row >= startLine && row < endLine && x < textRight &&
         (!wrappedDraw || segmentEndColumn == lines[row].size())) {

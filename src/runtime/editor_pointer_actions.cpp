@@ -20,7 +20,7 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
             return;
         }
         if (terminalVisible && event.x >= editorContentLeft() && event.y >= editorContentBottom() &&
-            event.y < explorerContentBottom()) {
+            event.x < editorContentRight() && event.y < explorerContentBottom()) {
             if (event.control) {
                 changeUiFontSize(uiFontSize + (event.button == 4 ? 2 : -2));
                 return;
@@ -28,6 +28,15 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
             size_t maxScroll = maxTerminalScroll();
             if (event.button == 4) terminalScroll = std::min(maxScroll, terminalScroll + 3);
             else terminalScroll = terminalScroll > 3 ? terminalScroll - 3 : 0;
+            dirty = true;
+            return;
+        }
+        if (threeColumnLayout && event.x >= editorContentRight() && event.y >= editorContentTop() &&
+            event.y < explorerContentBottom()) {
+            withExtraTerminalSession([&] {
+                if (event.button == 4) terminalScroll = std::min(maxTerminalScroll(), terminalScroll + 3);
+                else terminalScroll = terminalScroll > 3 ? terminalScroll - 3 : 0;
+            });
             dirty = true;
             return;
         }
@@ -60,19 +69,22 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
         event.y >= barHeight && event.y < explorerContentBottom()) {
         draggingExplorerSplitter = true;
         terminalFocused = false;
+        extraTerminalFocused = false;
         return;
     }
     if (menuOpen < 0 && terminalVisible && std::abs(event.y - editorContentBottom()) <= scaleUi(5) &&
-        event.x >= editorContentLeft() && event.x < width - scrollbarWidthPx()) {
+        event.x >= editorContentLeft() && event.x < editorContentRight() - scrollbarWidthPx()) {
         draggingTerminalSplitter = true;
         terminalFocused = false;
+        extraTerminalFocused = false;
         return;
     }
-    if (menuOpen < 0 && event.y >= barHeight && event.y < editorContentTop() && event.x >= editorContentLeft()) {
-        int tabAreaRight = width - tabNavigationWidth();
+    if (menuOpen < 0 && event.y >= barHeight && event.y < editorContentTop() &&
+        event.x >= editorContentLeft() && event.x < editorContentRight()) {
+        int tabAreaRight = editorContentRight() - tabNavigationWidth();
         int tabWidth = tabWidthPx();
         if (event.x >= tabAreaRight) {
-            if (event.x < width - scaleUi(18) && tabScroll > 0) --tabScroll;
+            if (event.x < editorContentRight() - scaleUi(18) && tabScroll > 0) --tabScroll;
             else if (tabScroll + visibleTabCount() < tabs.size()) ++tabScroll;
         } else {
             size_t index = tabScroll + size_t((event.x - editorContentLeft()) / tabWidth);
@@ -85,28 +97,72 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
         dirty = true;
         return;
     }
+    if (threeColumnLayout && event.x >= editorContentRight() && event.y >= editorContentTop() &&
+        event.y < explorerContentBottom()) {
+        terminalFocused = false;
+        extraTerminalFocused = true;
+        menuOpen = -1;
+        withExtraTerminalSession([&] {
+            int trackTop = terminalOutputTop();
+            int trackBottom = terminalOutputBottom();
+            if (maxTerminalScroll() > 0 && event.x >= width - scrollbarWidthPx() &&
+                event.y >= trackTop && event.y < trackBottom) {
+                terminalFocused = true;
+                int track = std::max(1, trackBottom - trackTop);
+                int thumb = terminalScrollbarThumbHeight(track);
+                int travel = std::max(1, track - thumb);
+                size_t maximum = maxTerminalScroll();
+                size_t fromTop = maximum - std::min(terminalScroll, maximum);
+                int thumbTop = trackTop + int(double(fromTop) / maximum * travel);
+                if (event.y >= thumbTop && event.y < thumbTop + thumb) {
+                    draggingTerminalScrollbar = true;
+                    draggingExtraTerminalScrollbar = true;
+                    terminalScrollbarGrabOffset = event.y - thumbTop;
+                } else {
+                    int position = std::clamp(event.y - trackTop - thumb / 2, 0, travel);
+                    terminalScroll = maximum - size_t(std::lround(double(position) / travel * maximum));
+                }
+            } else if (event.y >= trackTop && event.y < trackBottom) {
+                terminalFocused = true;
+                draggingTerminalSelection = true;
+                draggingExtraTerminalSelection = true;
+                terminalSelectionActive = false;
+                updateTerminalSelection(event.x, event.y);
+                terminalSelectionAnchorLine = terminalSelectionEndLine;
+                terminalSelectionAnchorColumn = terminalSelectionEndColumn;
+            }
+        });
+        dirty = true;
+        return;
+    }
     int terminalTrackTop = terminalOutputTop();
     int terminalTrackBottom = terminalOutputBottom();
-    if (terminalVisible && maxTerminalScroll() > 0 && event.x >= width - scrollbarWidthPx() &&
+    if (terminalVisible && maxTerminalScroll() > 0 && event.x >= editorContentRight() - scrollbarWidthPx() &&
+        event.x < editorContentRight() &&
         event.y >= terminalTrackTop && event.y < terminalTrackBottom) {
         terminalFocused = true;
+        extraTerminalFocused = false;
         int track = std::max(1, terminalTrackBottom - terminalTrackTop);
         int thumb = terminalScrollbarThumbHeight(track);
         int travel = std::max(1, track - thumb);
-        int thumbTop = terminalTrackTop + int(double(terminalScroll) / maxTerminalScroll() * travel);
+        size_t maxScroll = maxTerminalScroll();
+        size_t scrollFromTop = maxScroll - std::min(terminalScroll, maxScroll);
+        int thumbTop = terminalTrackTop + int(double(scrollFromTop) / maxScroll * travel);
         if (event.y >= thumbTop && event.y < thumbTop + thumb) {
             draggingTerminalScrollbar = true;
             terminalScrollbarGrabOffset = event.y - thumbTop;
         } else {
             int position = std::clamp(event.y - terminalTrackTop - thumb / 2, 0, travel);
-            terminalScroll = size_t(std::lround(double(position) / travel * maxTerminalScroll()));
+            terminalScroll = maxScroll - size_t(std::lround(double(position) / travel * maxScroll));
         }
         dirty = true;
         return;
     }
-    if (terminalVisible && event.x >= editorContentLeft() && event.y >= editorContentBottom() &&
+    if (terminalVisible && event.x >= editorContentLeft() && event.x < editorContentRight() &&
+        event.y >= editorContentBottom() &&
         event.y < explorerContentBottom()) {
         terminalFocused = true;
+        extraTerminalFocused = false;
         menuOpen = -1;
         draggingTerminalSelection = true;
         terminalSelectionActive = false;
@@ -118,6 +174,7 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
     }
     if (menuOpen < 0 && explorerVisible && event.x < explorerWidthPx() && event.y >= barHeight && event.y < explorerContentBottom()) {
         terminalFocused = false;
+        extraTerminalFocused = false;
         int trackTop = barHeight + scaleUi(38);
         if (event.x >= explorerWidthPx() - scaleUi(10) && event.y >= trackTop && event.y < explorerContentBottom() &&
             maxExplorerScroll() > 0) {
@@ -178,6 +235,7 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
     }
 
     terminalFocused = false;
+    extraTerminalFocused = false;
     if (event.x < editorContentLeft() || event.y >= editorContentBottom()) return;
     int horizontalTop = horizontalScrollbarTop();
     int horizontalTrackLeft = horizontalScrollbarTrackLeft();
@@ -199,10 +257,10 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
         }
         return;
     }
-    int trackX = width - scrollbarWidthPx();
+    int trackX = editorContentRight() - scrollbarWidthPx();
     int top = editorContentTop() + 4;
     int track = std::max(1, editorContentBottom() - top - scaleUi(8) - horizontalScrollbarHeight());
-    if (event.x >= trackX && event.y >= top && event.y < top + track) {
+    if (event.x >= trackX && event.x < editorContentRight() && event.y >= top && event.y < top + track) {
         if (maxScroll() > 0) {
             int thumb = scrollbarThumbHeight(track);
             int travel = std::max(1, track - thumb);

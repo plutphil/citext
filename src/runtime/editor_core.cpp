@@ -75,6 +75,7 @@ void Editor::loadPreferences(bool backendExplicit, bool restoreLastFile) {
             else if (key == "text_padding") textPadding = std::clamp(std::stoi(value), 0, 16);
             else if (key == "line_numbers") lineNumbers = std::stoi(value) != 0;
             else if (key == "internal_file_dialog") internalFileDialog = std::stoi(value) != 0;
+            else if (key == "three_column_layout") threeColumnLayout = std::stoi(value) != 0;
             else if (key == "recent_location") {
                 std::string location;
                 std::istringstream parser(value);
@@ -128,6 +129,7 @@ void Editor::savePreferences() const {
            << "text_padding=" << textPadding << '\n'
            << "line_numbers=" << int(lineNumbers) << '\n'
            << "internal_file_dialog=" << int(internalFileDialog) << '\n'
+           << "three_column_layout=" << int(threeColumnLayout) << '\n'
            << "renderer=" << (preferredSoftware ? "software" : "opengl") << '\n'
            << "workspace=" << std::quoted(workspaceRoot.u8string()) << '\n'
            << "last_file=" << std::quoted(filePath) << '\n';
@@ -141,6 +143,7 @@ bool Editor::initializeWindow() {
     windowShownAt = Clock::now();
 #ifndef _WIN32
     if (terminalVisible && !startTerminalShell()) terminalOutput.emplace_back("Unable to start Bash");
+    if (threeColumnLayout && !startExtraTerminalShell()) extraTerminalSession.output.emplace_back("Unable to start Bash");
 #endif
     return true;
 }

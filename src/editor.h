@@ -29,6 +29,7 @@
 #include <chrono>
 #include <filesystem>
 #include <future>
+#include <functional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -80,6 +81,8 @@ private:
     size_t visibleTabCount() const;
     int editorContentTop() const;
     int editorContentLeft() const;
+    int editorContentRight() const;
+    int extraTerminalWidthPx() const;
     int maxExplorerWidthPx() const;
     int maxTerminalHeightPx() const;
     int textContentLeft() const;
@@ -116,6 +119,9 @@ private:
     int terminalColumns() const;
     size_t maxTerminalScroll() const;
     int terminalScrollbarThumbHeight(int track) const;
+    int extraTerminalVisibleRows() const;
+    int extraTerminalColumns() const;
+    size_t maxExtraTerminalScroll() const;
     void handleButtonPress(const EditorPointerEvent& event);
     void handlePointerMove(int x, int y);
     void cancelPointerDrag();
@@ -171,6 +177,7 @@ private:
     void updateTabCloseHover(int x, int y);
     void drawMenus();
     void drawDockedPanels();
+    void drawExtraTerminalPanel();
     void drawTabs();
     void openFolder();
     bool setWorkspaceFolder(const std::string& path);
@@ -182,8 +189,10 @@ private:
     bool openDocument(const std::string& path);
     void adjustTabScroll();
     void runTerminalCommand();
+    bool handleExtraTerminalKey(const EditorKeyEvent& event);
     bool handleTerminalKey(const EditorKeyEvent& event);
     void resizeTerminal();
+    void resizeExtraTerminal();
 #ifndef _WIN32
     bool startTerminalShell();
     void enterTerminalScreen();
@@ -196,6 +205,11 @@ private:
     void flushTerminalInput();
     void pollTerminalOutput();
     void stopTerminalShell();
+    bool startExtraTerminalShell();
+    void writeExtraTerminalInput(const std::string& input);
+    void flushExtraTerminalInput();
+    void pollExtraTerminalOutput();
+    void stopExtraTerminalShell();
 #endif
 
     bool handleKey(const EditorKeyEvent& event);
@@ -252,6 +266,37 @@ private:
         bool folder = false;
     };
 
+    struct TerminalSession {
+        std::vector<std::string> output;
+        std::vector<std::vector<unsigned short>> outputColors;
+        std::string input, currentLine;
+        std::vector<unsigned short> currentColors;
+        size_t scroll = 0;
+        bool selectionActive = false, draggingSelection = false;
+        size_t selectionAnchorLine = 0, selectionAnchorColumn = 0;
+        size_t selectionEndLine = 0, selectionEndColumn = 0;
+        int scrollbarGrabOffset = 0;
+#ifndef _WIN32
+        std::vector<std::u32string> screen;
+        std::unordered_map<char32_t, Glyph> glyphs;
+        char32_t utf8Codepoint = 0, utf8Minimum = 0;
+        int utf8Remaining = 0;
+        std::vector<std::vector<unsigned short>> screenColors;
+        std::string pendingInput, escapeSequence;
+        int escapeState = 0;
+        unsigned short foreground = 256;
+        size_t cursorRow = 0, cursorColumn = 0;
+        size_t savedCursorRow = 0, savedCursorColumn = 0;
+        size_t scrollTop = 0, scrollBottom = 0;
+        int screenColumns = 0, screenRows = 0;
+        bool screenMode = false, alternateScreen = false, cursorVisible = true;
+        bool carriageReturn = false, wrapPending = false, autoWrap = true;
+        int masterFd = -1, shellPid = -1;
+#endif
+    };
+
+    void withExtraTerminalSession(const std::function<void()>& action);
+
 #ifdef _WIN32
     HWND window = nullptr;
     HDC deviceContext = nullptr;
@@ -302,6 +347,7 @@ private:
     std::vector<std::string> terminalOutput;
     std::vector<std::vector<unsigned short>> terminalOutputColors;
     std::string terminalInput;
+    TerminalSession extraTerminalSession;
 #ifndef _WIN32
     std::string terminalCurrentLine;
     std::vector<unsigned short> terminalCurrentColors;
@@ -353,12 +399,16 @@ private:
     int explorerScrollbarGrabOffset = 0;
     bool running = true, pointerOverEditorArea = false;
     PointerCursor activePointerCursor = PointerCursor::Arrow;
-    bool explorerVisible = true, terminalVisible = true, terminalFocused = false;
+    bool explorerVisible = true, terminalVisible = true, terminalFocused = false, extraTerminalFocused = false;
+    bool extraTerminalSessionActive = false, drawingExtraTerminalPanel = false;
     bool draggingScrollbar = false, draggingHorizontalScrollbar = false, draggingSelection = false;
     bool draggingExplorerSplitter = false, draggingTerminalSplitter = false, draggingExplorerScrollbar = false;
     bool draggingTerminalScrollbar = false;
+    bool draggingExtraTerminalScrollbar = false;
     bool selectionActive = false, awaitingClipboard = false, clipboardFallback = false;
-    bool terminalSelectionActive = false, draggingTerminalSelection = false, clipboardPasteToTerminal = false;
+    bool terminalSelectionActive = false, draggingTerminalSelection = false;
+    bool draggingExtraTerminalSelection = false;
+    bool clipboardPasteToTerminal = false, clipboardPasteToExtraTerminal = false;
     size_t terminalSelectionAnchorLine = 0, terminalSelectionAnchorColumn = 0;
     size_t terminalSelectionEndLine = 0, terminalSelectionEndColumn = 0;
     bool dirty = true, glReady = false, softwareReady = false, x11Only = false, benchmarkTimings = false;
@@ -373,8 +423,9 @@ private:
     enum class Mode { Normal, Open, Settings, OpenFolder, FileDialog } mode = Mode::Normal;
     std::string promptText, promptError;
     int settingsRow = 0, tabWidth = 4;
+    bool threeColumnLayout = false;
     bool blinkEnabled = true, highlightLine = true, lineNumbers = false, lineWrap = false, preferredSoftware = false;
-    static constexpr int kPanelWidth = 400, kPanelHeight = 536, kSettingsRowHeight = 36, kSettingsRows = 13;
+    static constexpr int kPanelWidth = 400, kPanelHeight = 572, kSettingsRowHeight = 36, kSettingsRows = 14;
     bool internalFileDialog = false;
     bool fileDialogFolder = false;
     std::filesystem::path fileDialogPath, fileDialogPending;
