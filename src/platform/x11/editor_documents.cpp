@@ -37,6 +37,38 @@ void Editor::openFile() {
     dirty = true;
 }
 
+void Editor::saveAs() {
+    if (internalFileDialog) { startFileDialog(false, true); return; }
+    static const char* commands[] = {
+        "zenity --file-selection --save --confirm-overwrite --title='Save As' 2>/dev/null",
+        "kdialog --getsavefilename \"$HOME/untitled.txt\" 2>/dev/null",
+    };
+    bool picked = false, available = false;
+    std::string path;
+    for (const char* command : commands) {
+        FILE* pipe = popen(command, "r");
+        if (!pipe) continue;
+        char buffer[512];
+        std::string output;
+        while (std::fgets(buffer, sizeof(buffer), pipe)) output += buffer;
+        int status = pclose(pipe);
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 127) continue;
+        available = true;
+        while (!output.empty() && (output.back() == '\n' || output.back() == '\r')) output.pop_back();
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 0 && !output.empty()) {
+            path = std::move(output);
+            picked = true;
+        }
+        break;
+    }
+    if (!available) startFileDialog(false, true);
+    else if (picked) {
+        filePath = std::move(path);
+        saveFile();
+    }
+    dirty = true;
+}
+
 void Editor::openFolder() {
     if (internalFileDialog) { startFileDialog(true); return; }
     static const char* commands[] = {

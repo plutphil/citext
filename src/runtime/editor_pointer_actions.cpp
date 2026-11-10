@@ -11,6 +11,9 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
         handleModalClick(event);
         return;
     }
+#ifndef _WIN32
+    if (handleTerminalPointer(event, TerminalPointerAction::Press)) return;
+#endif
     if (event.button == 4 || event.button == 5) {
         if (explorerVisible && event.x < explorerWidthPx() && event.y >= menuBarHeight() && event.y < explorerContentBottom()) {
             size_t step = 3;
@@ -31,7 +34,7 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
             dirty = true;
             return;
         }
-        if (threeColumnLayout && event.x >= editorContentRight() && event.y >= editorContentTop() &&
+        if (threeColumnLayout && event.x >= editorContentRight() && event.y >= menuBarHeight() &&
             event.y < explorerContentBottom()) {
             withExtraTerminalSession([&] {
                 if (event.button == 4) terminalScroll = std::min(maxTerminalScroll(), terminalScroll + 3);
@@ -63,6 +66,13 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
         else if (event.x < scaleUi(160)) menuOpen = menuOpen == 1 ? -1 : 1;
         else menuOpen = -1;
         dirty = true;
+        return;
+    }
+    if (menuOpen < 0 && threeColumnLayout && std::abs(event.x - editorContentRight()) <= scaleUi(5) &&
+        event.y >= barHeight && event.y < explorerContentBottom()) {
+        draggingExtraTerminalSplitter = true;
+        terminalFocused = false;
+        extraTerminalFocused = false;
         return;
     }
     if (menuOpen < 0 && explorerVisible && std::abs(event.x - editorContentLeft()) <= scaleUi(5) &&
@@ -97,7 +107,7 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
         dirty = true;
         return;
     }
-    if (threeColumnLayout && event.x >= editorContentRight() && event.y >= editorContentTop() &&
+    if (threeColumnLayout && event.x >= editorContentRight() && event.y >= menuBarHeight() &&
         event.y < explorerContentBottom()) {
         terminalFocused = false;
         extraTerminalFocused = true;
@@ -204,9 +214,10 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
             if (menuOpen == 0) {
                 if (row == 0) openFile();
                 if (row == 1) saveFile();
-                if (row == 2) openFolder();
-                if (row == 3) mode = Mode::Settings;
-                if (row == 4) running = false;
+                if (row == 2) saveAs();
+                if (row == 3) openFolder();
+                if (row == 4) mode = Mode::Settings;
+                if (row == 5) running = false;
             } else {
                 if (row == 0) changeFontSize(fontSize + 2);
                 if (row == 1) changeFontSize(fontSize - 2);

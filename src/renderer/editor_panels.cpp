@@ -74,13 +74,14 @@ void Editor::drawModal() {
     if (mode == Mode::FileDialog) {
         int left = fileDialogLeft(), top = fileDialogTop(), dialogWidth = fileDialogWidth(), dialogHeight = fileDialogHeight();
         int sidebar = std::min(scaleUi(170), dialogWidth / 3), rowHeight = scaleUi(28);
-        int listTop = top + scaleUi(84), listBottom = top + dialogHeight - scaleUi(52);
+        int listTop = top + scaleUi(84);
+        int listBottom = top + dialogHeight - scaleUi(fileDialogSave ? 92 : 52);
         auto clipped = [&](std::string value, int available) {
             while (!value.empty() && textWidth(value) > float(available)) value.pop_back();
             return value;
         };
         drawRect(float(left), float(top), float(dialogWidth), float(dialogHeight), 0.12f, 0.13f, 0.16f);
-        drawText(fileDialogFolder ? "Open folder" : "Open file", float(left + scaleUi(14)),
+        drawText(fileDialogSave ? "Save file" : fileDialogFolder ? "Open folder" : "Open file", float(left + scaleUi(14)),
                  baselineIn(top, scaleUi(40)), fg[0], fg[1], fg[2]);
         drawRect(float(left + scaleUi(10)), float(top + scaleUi(44)), float(scaleUi(32)), float(scaleUi(30)), 0.24f, 0.29f, 0.35f);
         drawText("..", float(left + scaleUi(17)), baselineIn(top + scaleUi(44), scaleUi(30)), fg[0], fg[1], fg[2]);
@@ -108,11 +109,22 @@ void Editor::drawModal() {
             drawText(clipped(status, dialogWidth - sidebar - scaleUi(20)), float(left + sidebar + scaleUi(10)),
                      baselineIn(listTop, rowHeight), 1.f, 0.65f, 0.5f);
         }
+        if (fileDialogSave) {
+            int nameTop = top + dialogHeight - scaleUi(80);
+            drawRect(float(left + sidebar + scaleUi(8)), float(nameTop), float(dialogWidth - sidebar - scaleUi(16)),
+                     float(scaleUi(30)), 0.05f, 0.06f, 0.08f);
+            std::string shownName = clipped(fileDialogName, dialogWidth - sidebar - scaleUi(28));
+            int nameX = left + sidebar + scaleUi(14);
+            drawText(shownName, float(nameX), baselineIn(nameTop, scaleUi(30)), fg[0], fg[1], fg[2]);
+            drawRect(float(nameX) + textWidth(shownName), float(nameTop + scaleUi(6)),
+                     float(scaleUi(2)), float(scaleUi(18)), 0.72f, 0.86f, 1.f);
+        }
         int buttonTop = top + dialogHeight - scaleUi(40);
         drawRect(float(left + dialogWidth - scaleUi(196)), float(buttonTop), float(scaleUi(88)), float(scaleUi(30)), 0.24f, 0.26f, 0.30f);
         drawText("Cancel", float(left + dialogWidth - scaleUi(180)), baselineIn(buttonTop, scaleUi(30)), fg[0], fg[1], fg[2]);
         drawRect(float(left + dialogWidth - scaleUi(100)), float(buttonTop), float(scaleUi(90)), float(scaleUi(30)), 0.20f, 0.40f, 0.36f);
-        drawText(fileDialogFolder ? "Select" : "Open", float(left + dialogWidth - scaleUi(82)), baselineIn(buttonTop, scaleUi(30)), fg[0], fg[1], fg[2]);
+        drawText(fileDialogFolder ? "Select" : fileDialogSave ? "Save" : "Open",
+                 float(left + dialogWidth - scaleUi(82)), baselineIn(buttonTop, scaleUi(30)), fg[0], fg[1], fg[2]);
         return;
     }
     if (mode == Mode::Open || mode == Mode::OpenFolder) {
@@ -183,9 +195,9 @@ void Editor::drawMenus() {
     drawText("File", float(scaleUi(18)), baseline, 0.92f, 0.94f, 0.97f);
     drawText("View", float(scaleUi(84)), baseline, 0.92f, 0.94f, 0.97f);
     if (menuOpen < 0) return;
-    const char* fileItems[] = {"Open    Ctrl+O", "Save    Ctrl+S", "Open Folder...", "Settings", "Quit"};
+    const char* fileItems[] = {"Open    Ctrl+O", "Save    Ctrl+S", "Save As...", "Open Folder...", "Settings", "Quit"};
     const char* viewItems[] = {"Zoom in", "Zoom out", "Reset zoom", "UI zoom in", "UI zoom out", "Reset UI zoom", "Line numbers", "Line wrap", "File explorer", "Terminal"};
-    int count = menuOpen == 0 ? 5 : 10;
+    int count = menuOpen == 0 ? 6 : 10;
     int x = menuOpen == 0 ? fileX : viewX;
     int y = bar;
     drawRect(float(x), float(y), float(menuWidth), float(count * menuItemHeight), 0.12f, 0.13f, 0.16f);

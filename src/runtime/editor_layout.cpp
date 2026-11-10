@@ -35,7 +35,9 @@ int Editor::editorContentLeft() const { return explorerWidthPx(); }
 int Editor::extraTerminalWidthPx() const {
     if (!threeColumnLayout) return 0;
     int available = std::max(0, width - editorContentLeft());
-    return std::min(available / 2, std::max(scaleUi(220), available / 3));
+    int maximum = available - std::min(available / 2, scaleUi(220));
+    return std::clamp(extraTerminalWidth > 0 ? scaleUi(extraTerminalWidth) : available / 3,
+                      std::min(scaleUi(220), maximum), maximum);
 }
 int Editor::editorContentRight() const { return width - extraTerminalWidthPx(); }
 int Editor::textContentLeft() const {
@@ -73,7 +75,7 @@ size_t Editor::terminalLineCount() const {
     return count;
 }
 int Editor::terminalOutputTop() const {
-    return (extraTerminalSessionActive ? editorContentTop() : editorContentBottom()) + scaleUi(32);
+    return (extraTerminalSessionActive ? menuBarHeight() : editorContentBottom()) + scaleUi(32);
 }
 int Editor::terminalOutputBottom() const { return explorerContentBottom() - scaleUi(6); }
 int Editor::terminalColumns() const {
@@ -88,7 +90,7 @@ int Editor::terminalVisibleRows() const {
 }
 int Editor::extraTerminalVisibleRows() const {
     int rowHeight = std::max(1, uiLineHeight + scaleUi(3));
-    int top = editorContentTop() + scaleUi(32);
+    int top = menuBarHeight() + scaleUi(32);
     return std::max(0, (terminalOutputBottom() - top) / rowHeight);
 }
 int Editor::extraTerminalColumns() const {

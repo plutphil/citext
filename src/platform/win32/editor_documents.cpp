@@ -2,6 +2,7 @@
 #include <commdlg.h>
 #include <objbase.h>
 #include <shlobj.h>
+#include <algorithm>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -32,6 +33,35 @@ void Editor::openFile() {
             }
             selectedUtf8.resize(size_t(utf8Count - 1));
             openDocument(selectedUtf8);
+        }
+    }
+    dirty = true;
+}
+
+void Editor::saveAs() {
+    if (internalFileDialog) { startFileDialog(false, true); return; }
+    std::wstring initial = filePath.empty() ? L"untitled.txt" : std::filesystem::u8path(filePath).wstring();
+    wchar_t selectedPath[32768]{};
+    std::copy_n(initial.begin(), std::min(initial.size(), std::size(selectedPath) - 1), selectedPath);
+    static wchar_t filter[] = L"Text files\0*.txt\0All files\0*.*\0\0";
+    OPENFILENAMEW dialog{};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = window;
+    dialog.lpstrFilter = filter;
+    dialog.lpstrFile = selectedPath;
+    dialog.nMaxFile = DWORD(std::size(selectedPath));
+    dialog.Flags = OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_OVERWRITEPROMPT;
+    if (GetSaveFileNameW(&dialog)) {
+        int utf8Count = WideCharToMultiByte(CP_UTF8, 0, selectedPath, -1, nullptr, 0, nullptr, nullptr);
+        if (utf8Count > 0) {
+            std::string selectedUtf8(size_t(utf8Count), '\0');
+            if (WideCharToMultiByte(CP_UTF8, 0, selectedPath, -1, selectedUtf8.data(), utf8Count, nullptr, nullptr)) {
+                selectedUtf8.resize(size_t(utf8Count - 1));
+                filePath = std::move(selectedUtf8);
+                saveFile();
+            } else {
+                std::fprintf(stderr, "Could not convert selected save path to UTF-8\n");
+            }
         }
     }
     dirty = true;

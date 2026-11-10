@@ -173,12 +173,17 @@ int Editor::run() {
                 updatePointerArea(event.xbutton.x, event.xbutton.y);
                 handleButtonPress({event.xbutton.x, event.xbutton.y, int(event.xbutton.button),
                                    (event.xbutton.state & ControlMask) != 0,
-                                   (event.xbutton.state & ShiftMask) != 0});
+                                   (event.xbutton.state & ShiftMask) != 0,
+                                   (event.xbutton.state & Mod1Mask) != 0});
                 break;
             case ButtonRelease:
+                if (handleTerminalPointer({event.xbutton.x, event.xbutton.y, int(event.xbutton.button),
+                    (event.xbutton.state & ControlMask) != 0, (event.xbutton.state & ShiftMask) != 0,
+                    (event.xbutton.state & Mod1Mask) != 0}, TerminalPointerAction::Release)) break;
                 if (event.xbutton.button == Button1) {
                     if (draggingScrollbar || draggingHorizontalScrollbar || draggingSelection || draggingExplorerSplitter ||
-                        draggingTerminalSplitter || draggingExplorerScrollbar || draggingTerminalScrollbar) dirty = true;
+                        draggingTerminalSplitter || draggingExtraTerminalSplitter ||
+                        draggingExplorerScrollbar || draggingTerminalScrollbar) dirty = true;
                     draggingScrollbar = false;
                     draggingHorizontalScrollbar = false;
                     draggingSelection = false;
@@ -189,6 +194,7 @@ int Editor::run() {
                     draggingExtraTerminalScrollbar = false;
                     draggingExplorerSplitter = false;
                     draggingTerminalSplitter = false;
+                    draggingExtraTerminalSplitter = false;
                     draggingExplorerScrollbar = false;
                     draggingTerminalScrollbar = false;
                 }
@@ -200,6 +206,9 @@ int Editor::run() {
                 updatePointerArea(-1, -1);
                 break;
             case MotionNotify:
+                if (handleTerminalPointer({event.xmotion.x, event.xmotion.y, 0,
+                    (event.xmotion.state & ControlMask) != 0, (event.xmotion.state & ShiftMask) != 0,
+                    (event.xmotion.state & Mod1Mask) != 0}, TerminalPointerAction::Move)) break;
                 if (draggingHorizontalScrollbar) {
                     int trackWidth = horizontalScrollbarTrackWidth();
                     int thumbWidth = horizontalScrollbarThumbWidth();
@@ -245,6 +254,8 @@ int Editor::run() {
                     placeCaret(event.xmotion.x, event.xmotion.y);
                     updateSelection();
                     dirty = true;
+                } else if (draggingExtraTerminalSplitter) {
+                    handlePointerMove(event.xmotion.x, event.xmotion.y);
                 } else if (draggingExplorerSplitter) {
                     int pixels = std::clamp(event.xmotion.x, scaleUi(140), maxExplorerWidthPx());
                     explorerWidth = std::max(140, (pixels * 100 + uiZoomPercent / 2) / uiZoomPercent);
@@ -274,7 +285,7 @@ int Editor::run() {
                     int nextItem = -1;
                     if (menuOpen >= 0 && event.xmotion.y >= menuBarHeight()) {
                         int menuX = scaleUi(menuOpen == 0 ? 8 : 72);
-                        int count = menuOpen == 0 ? 5 : 10;
+                        int count = menuOpen == 0 ? 6 : 10;
                         int row = (event.xmotion.y - menuBarHeight()) / menuItemHeightPx();
                         if (event.xmotion.x >= menuX && event.xmotion.x < menuX + menuWidthPx() && row >= 0 && row < count)
                             nextItem = row;

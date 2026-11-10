@@ -35,4 +35,5 @@ struct EditorPointerEvent {
     int button = 0;
     bool control = false;
     bool shift = false;
+    bool alt = false;
 };

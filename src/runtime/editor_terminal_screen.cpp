@@ -215,6 +215,13 @@ void Editor::executeTerminalControl(char command) {
                 }
             } else if (mode == 25) terminalCursorVisible = enabled;
             else if (mode == 7) terminalAutoWrap = enabled;
+            else if (mode == 9 || mode == 1000 || mode == 1002 || mode == 1003) {
+                if (enabled || terminalMouseMode == mode) {
+                    terminalMouseMode = enabled ? mode : 0;
+                    terminalMouseButton = 0;
+                    terminalMouseColumn = terminalMouseRow = -1;
+                }
+            } else if (mode == 1006) terminalMouseSgr = enabled;
         }
         return;
     }

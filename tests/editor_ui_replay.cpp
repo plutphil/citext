@@ -575,7 +575,16 @@ struct EditorTestAccess {
 
         click(editor, 30, 14);
         click(editor, 30, EditorTestAccess::menuBarHeight(editor) +
-                   3 * EditorTestAccess::menuItemHeight(editor) + 8);
+                   2 * EditorTestAccess::menuItemHeight(editor) + 8);
+        require(editor.mode == Editor::Mode::FileDialog && editor.fileDialogSave,
+            "Save As should open the save dialog");
+        editor.handleModalKey(EditorKey::Escape, "");
+        editor.fileDialogTask.wait();
+        editor.pollFileDialog();
+
+        click(editor, 30, 14);
+        click(editor, 30, EditorTestAccess::menuBarHeight(editor) +
+                   4 * EditorTestAccess::menuItemHeight(editor) + 8);
         require(editor.mode == Editor::Mode::Settings, "File menu should open Settings");
         int settingsWidth = editor.scaleUi(400), settingsHeight = editor.scaleUi(572);
         int settingsLeft = (editor.width - settingsWidth) / 2;
@@ -587,6 +596,15 @@ struct EditorTestAccess {
         click(editor, settingsLeft + settingsWidth - editor.scaleUi(20), settingsTop + editor.scaleUi(16));
         require(editor.editorContentRight() < editor.width && editor.extraTerminalWidthPx() > 0,
             "three-column layout should reserve a distinct right terminal column");
+        int extraSplit = editor.editorContentRight();
+        int extraSplitY = editor.menuBarHeight() + editor.scaleUi(4);
+        editor.handleButtonPress({extraSplit, extraSplitY, 1});
+        movePointer(editor, extraSplit - editor.scaleUi(40), extraSplitY);
+        editor.cancelPointerDrag();
+        require(editor.editorContentRight() == extraSplit - editor.scaleUi(40),
+            "the second terminal divider should resize from the top of its column");
+        click(editor, editor.editorContentRight() + editor.scaleUi(20), extraSplitY);
+        require(editor.extraTerminalFocused, "the second terminal should fill the space beside the editor tabs");
         click(editor, editor.editorContentRight() + editor.scaleUi(20), editor.editorContentTop() + editor.scaleUi(50));
         require(editor.extraTerminalFocused, "clicking the third column should focus its shell");
     #ifndef _WIN32

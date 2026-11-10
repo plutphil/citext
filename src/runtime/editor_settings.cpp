@@ -49,7 +49,12 @@ bool Editor::handleModalKey(EditorKey key, const std::string& text) {
         return true;
     }
     if (mode == Mode::FileDialog) {
-        if (key == EditorKey::Backspace) navigateFileDialog(fileDialogPath.parent_path());
+        if (fileDialogSave && key == EditorKey::Backspace) {
+            if (!fileDialogName.empty()) fileDialogName.pop_back();
+        } else if (fileDialogSave && !text.empty()) {
+            for (unsigned char ch : text)
+                if (ch >= 32 && ch < 127) fileDialogName.push_back(char(ch));
+        } else if (key == EditorKey::Backspace) navigateFileDialog(fileDialogPath.parent_path());
         else if (key == EditorKey::Enter) acceptFileDialog();
         else if (key == EditorKey::Up && fileDialogSelected > 0) --fileDialogSelected;
         else if (key == EditorKey::Down && fileDialogSelected + 1 < fileDialogEntries.size()) ++fileDialogSelected;
@@ -139,7 +144,7 @@ void Editor::handleModalClick(const EditorPointerEvent& event) {
             else if (event.x >= left + dialogWidth - scaleUi(200)) { mode = Mode::Normal; dirty = true; }
         } else if (event.y >= top + scaleUi(44) && event.y < top + scaleUi(76) && event.x < left + scaleUi(46)) {
             navigateFileDialog(fileDialogPath.parent_path());
-        } else if (event.y >= listTop && event.y < top + dialogHeight - scaleUi(52)) {
+        } else if (event.y >= listTop && event.y < top + dialogHeight - scaleUi(fileDialogSave ? 92 : 52)) {
             size_t row = size_t((event.y - listTop) / rowHeight);
             if (event.x < left + sidebar) {
                 if (row < fileDialogPlaces.size()) navigateFileDialog(fileDialogPlaces[row].second);

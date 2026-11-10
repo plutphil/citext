@@ -13,10 +13,17 @@ int Editor::fileDialogWidth() const { return std::max(1, std::min(scaleUi(760), 
 int Editor::fileDialogHeight() const { return std::max(1, std::min(scaleUi(540), height - scaleUi(24))); }
 int Editor::fileDialogLeft() const { return (width - fileDialogWidth()) / 2; }
 int Editor::fileDialogTop() const { return (height - fileDialogHeight()) / 2; }
-int Editor::fileDialogRows() const { return std::max(1, (fileDialogHeight() - scaleUi(140)) / scaleUi(28)); }
+int Editor::fileDialogRows() const {
+    return std::max(1, (fileDialogHeight() - scaleUi(fileDialogSave ? 180 : 140)) / scaleUi(28));
+}
 
-void Editor::startFileDialog(bool folder) {
+void Editor::startFileDialog(bool folder, bool save) {
     fileDialogFolder = folder;
+    fileDialogSave = save;
+    fileDialogName.clear();
+    if (save) {
+        fileDialogName = filePath.empty() ? "untitled.txt" : std::filesystem::u8path(filePath).filename().u8string();
+    }
     fileDialogPlaces.clear();
 #ifdef _WIN32
     const char* home = std::getenv("USERPROFILE");
@@ -35,7 +42,10 @@ void Editor::startFileDialog(bool folder) {
                                     std::filesystem::u8path(recent)});
     mode = Mode::FileDialog;
     fileDialogError.clear();
-    navigateFileDialog(workspaceRoot.empty() && home && *home ? std::filesystem::u8path(home) : workspaceRoot);
+    std::filesystem::path initial = workspaceRoot.empty() && home && *home
+        ? std::filesystem::u8path(home) : workspaceRoot;
+    if (save && !filePath.empty()) initial = std::filesystem::u8path(filePath).parent_path();
+    navigateFileDialog(initial);
 }
 
 void Editor::navigateFileDialog(const std::filesystem::path& path) {
@@ -171,11 +181,22 @@ void Editor::activateFileDialogEntry(size_t index) {
     if (index >= fileDialogEntries.size()) return;
     fileDialogSelected = index;
     if (fileDialogEntries[index].directory) navigateFileDialog(fileDialogEntries[index].path);
-    else if (!fileDialogFolder) acceptFileDialog();
+    else if (fileDialogSave) {
+        fileDialogName = fileDialogEntries[index].path.filename().u8string();
+        dirty = true;
+    } else if (!fileDialogFolder) acceptFileDialog();
 }
 
 void Editor::acceptFileDialog() {
     if (fileDialogTask.valid() || fileDialogPath.empty() || !fileDialogError.empty()) return;
+    if (fileDialogSave) {
+        if (fileDialogName.empty()) return;
+        filePath = (fileDialogPath / std::filesystem::u8path(fileDialogName)).u8string();
+        mode = Mode::Normal;
+        saveFile();
+        dirty = true;
+        return;
+    }
     std::filesystem::path chosen = fileDialogPath;
     if (!fileDialogFolder) {
         if (fileDialogSelected >= fileDialogEntries.size()) return;

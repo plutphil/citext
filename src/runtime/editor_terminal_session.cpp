@@ -42,6 +42,11 @@ void Editor::withExtraTerminalSession(const std::function<void()>& action) {
         std::swap(terminalCarriageReturn, extraTerminalSession.carriageReturn);
         std::swap(terminalWrapPending, extraTerminalSession.wrapPending);
         std::swap(terminalAutoWrap, extraTerminalSession.autoWrap);
+        std::swap(terminalMouseMode, extraTerminalSession.mouseMode);
+        std::swap(terminalMouseButton, extraTerminalSession.mouseButton);
+        std::swap(terminalMouseColumn, extraTerminalSession.mouseColumn);
+        std::swap(terminalMouseRow, extraTerminalSession.mouseRow);
+        std::swap(terminalMouseSgr, extraTerminalSession.mouseSgr);
         std::swap(terminalMasterFd, extraTerminalSession.masterFd);
         std::swap(terminalShellPid, extraTerminalSession.shellPid);
 #endif

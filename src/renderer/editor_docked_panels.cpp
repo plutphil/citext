@@ -58,11 +58,13 @@ void Editor::drawDockedPanels() {
 
     if (terminalVisible || drawingExtraTerminalPanel) {
         int left = drawingExtraTerminalPanel ? editorContentRight() : editorContentLeft();
-        int top = drawingExtraTerminalPanel ? editorContentTop() : editorContentBottom();
+        int top = drawingExtraTerminalPanel ? menuBarHeight() : editorContentBottom();
         int panelHeight = drawingExtraTerminalPanel ? explorerContentBottom() - top : terminalHeightPx();
         int panelWidth = drawingExtraTerminalPanel ? extraTerminalWidthPx()
             : std::max(1, editorContentRight() - left);
         drawRect(float(left), float(top), float(panelWidth), float(panelHeight), 0.07f, 0.08f, 0.10f);
+        if (drawingExtraTerminalPanel)
+            drawRect(float(left), float(top), float(scaleUi(2)), float(panelHeight), 0.24f, 0.27f, 0.30f);
         drawRect(float(left), float(top), float(panelWidth), float(scaleUi(2)),
              drawingExtraTerminalPanel && extraTerminalFocused ? 0.38f : 0.24f,
              drawingExtraTerminalPanel && extraTerminalFocused ? 0.67f : 0.27f,

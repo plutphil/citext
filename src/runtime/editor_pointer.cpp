@@ -27,6 +27,9 @@ Editor::PointerCursor Editor::pointerCursorAt(int x, int y) const {
         return PointerCursor::Arrow;
     }
     if (mode != Mode::Normal) return PointerCursor::Arrow;
+    if (draggingExtraTerminalSplitter || (menuOpen < 0 && threeColumnLayout &&
+        std::abs(x - editorContentRight()) <= scaleUi(5) && y >= menuBarHeight() && y < explorerContentBottom()))
+        return PointerCursor::ResizeHorizontal;
     if (draggingExplorerSplitter || (menuOpen < 0 && explorerVisible &&
         std::abs(x - editorContentLeft()) <= scaleUi(5) && y >= menuBarHeight() && y < explorerContentBottom()))
         return PointerCursor::ResizeHorizontal;
@@ -47,7 +50,7 @@ Editor::PointerCursor Editor::pointerCursorAt(int x, int y) const {
     if (menuOpen >= 0) {
         int menuX = scaleUi(menuOpen == 0 ? 8 : 72);
         int row = (y - menuBarHeight()) / menuItemHeightPx();
-        int count = menuOpen == 0 ? 5 : 10;
+        int count = menuOpen == 0 ? 6 : 10;
         if (x >= menuX && x < menuX + menuWidthPx() && row >= 0 && row < count)
             return PointerCursor::Hand;
     }
@@ -68,10 +71,10 @@ Editor::PointerCursor Editor::pointerCursorAt(int x, int y) const {
         return index < tabs.size() ? PointerCursor::Hand : PointerCursor::Arrow;
     }
     if (threeColumnLayout && x >= editorContentRight() &&
-        y >= editorContentTop() + scaleUi(32) && x >= width - scrollbarWidthPx() && x < width &&
+        y >= menuBarHeight() + scaleUi(32) && x >= width - scrollbarWidthPx() && x < width &&
         y < explorerContentBottom() - scaleUi(6) &&
         maxExtraTerminalScroll() > 0) return PointerCursor::Hand;
-    if (threeColumnLayout && x >= editorContentRight() && y >= editorContentTop() &&
+    if (threeColumnLayout && x >= editorContentRight() && y >= menuBarHeight() &&
         y < height - statusBarHeight()) return PointerCursor::Text;
     if (terminalVisible && x >= editorContentLeft() && x < editorContentRight() && y >= editorContentBottom() &&
         y < explorerContentBottom())
@@ -98,6 +101,9 @@ void Editor::handlePointerMove(int x, int y) {
         pointerOverEditorArea = overEditor;
         dirty = true;
     }
+#ifndef _WIN32
+    if (handleTerminalPointer({x, y}, TerminalPointerAction::Move)) return;
+#endif
     if (draggingHorizontalScrollbar) {
         int trackWidth = horizontalScrollbarTrackWidth();
         int thumbWidth = horizontalScrollbarThumbWidth();
@@ -133,6 +139,12 @@ void Editor::handlePointerMove(int x, int y) {
         int position = std::clamp(y - trackTop - terminalScrollbarGrabOffset, 0, travel);
         size_t maxScroll = maxTerminalScroll();
         terminalScroll = maxScroll - size_t(std::lround(double(position) / travel * maxScroll));
+        dirty = true;
+    } else if (draggingExtraTerminalSplitter) {
+        extraTerminalWidth = std::max(1, ((width - std::clamp(x, editorContentLeft(), width)) * 100 +
+                                        uiZoomPercent / 2) / uiZoomPercent);
+        resizeTerminal();
+        horizontalScroll = std::min(horizontalScroll, maxHorizontalScroll());
         dirty = true;
     } else if (draggingExplorerSplitter) {
         int pixels = std::clamp(x, scaleUi(140), maxExplorerWidthPx());
@@ -170,7 +182,7 @@ void Editor::handlePointerMove(int x, int y) {
         int nextItem = -1;
         if (menuOpen >= 0 && y >= menuBarHeight()) {
             int menuX = scaleUi(menuOpen == 0 ? 8 : 72);
-            int count = menuOpen == 0 ? 5 : 10;
+            int count = menuOpen == 0 ? 6 : 10;
             int row = (y - menuBarHeight()) / menuItemHeightPx();
             if (x >= menuX && x < menuX + menuWidthPx() && row >= 0 && row < count) nextItem = row;
         }
@@ -189,7 +201,7 @@ void Editor::handlePointerMove(int x, int y) {
 void Editor::updateTabCloseHover(int x, int y) {
     int nextTabClose = -1;
     if (mode == Mode::Normal && y >= menuBarHeight() && y < editorContentTop() && x >= editorContentLeft()) {
-        int tabAreaRight = width - tabNavigationWidth();
+        int tabAreaRight = editorContentRight() - tabNavigationWidth();
         int tabWidth = tabWidthPx();
         if (x < tabAreaRight) {
             size_t index = tabScroll + size_t((x - editorContentLeft()) / tabWidth);
@@ -213,7 +225,7 @@ void Editor::updateTabCloseHover(int x, int y) {
 void Editor::cancelPointerDrag() {
     if (draggingScrollbar || draggingHorizontalScrollbar || draggingSelection || draggingExplorerSplitter ||
         draggingTerminalSplitter || draggingExplorerScrollbar || draggingTerminalSelection || draggingTerminalScrollbar ||
-        draggingExtraTerminalSelection || draggingExtraTerminalScrollbar) dirty = true;
+        draggingExtraTerminalSelection || draggingExtraTerminalScrollbar || draggingExtraTerminalSplitter) dirty = true;
     if (draggingExtraTerminalSelection)
         withExtraTerminalSession([&] { draggingTerminalSelection = false; });
     draggingScrollbar = false;
@@ -221,6 +233,7 @@ void Editor::cancelPointerDrag() {
     draggingSelection = false;
     draggingExplorerSplitter = false;
     draggingTerminalSplitter = false;
+    draggingExtraTerminalSplitter = false;
     draggingExplorerScrollbar = false;
     draggingTerminalSelection = false;
     draggingTerminalScrollbar = false;

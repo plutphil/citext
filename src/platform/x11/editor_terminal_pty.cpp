@@ -59,7 +59,7 @@ void Editor::runTerminalCommand() {
     terminalInput.clear();
     terminalScroll = 0;
     if (!startTerminalShell()) terminalOutput.emplace_back("Unable to start Bash");
-    writeTerminalInput("\n");
+    writeTerminalInput("\r");
     if (terminalOutput.size() > 100)
         terminalOutput.erase(terminalOutput.begin(), terminalOutput.begin() + (terminalOutput.size() - 100));
     terminalFocused = true;
@@ -197,6 +197,7 @@ void Editor::pollTerminalOutput() {
                 }
             }
             terminalShellPid = -1;
+            resetTerminalMouse();
             changed = true;
             break;
         }
@@ -289,6 +290,7 @@ void Editor::pollTerminalOutput() {
 }
 
 void Editor::stopTerminalShell() {
+    resetTerminalMouse();
     if (terminalMasterFd >= 0) {
         close(terminalMasterFd);
         terminalMasterFd = -1;

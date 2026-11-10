@@ -75,7 +75,7 @@ Editor::PointerCursor Editor::pointerCursorAt(int x, int y) const {
     if (menuOpen >= 0) {
         int menuX = scaleUi(menuOpen == 0 ? 8 : 72);
         int row = (y - menuBarHeight()) / menuItemHeightPx();
-        int count = menuOpen == 0 ? 5 : 10;
+        int count = menuOpen == 0 ? 6 : 10;
         if (x >= menuX && x < menuX + menuWidthPx() && row >= 0 && row < count)
             return PointerCursor::Hand;
     }
@@ -212,7 +212,7 @@ void Editor::handlePointerMove(int x, int y) {
         int nextItem = -1;
         if (menuOpen >= 0 && y >= menuBarHeight()) {
             int menuX = scaleUi(menuOpen == 0 ? 8 : 72);
-            int count = menuOpen == 0 ? 5 : 10;
+            int count = menuOpen == 0 ? 6 : 10;
             int row = (y - menuBarHeight()) / menuItemHeightPx();
             if (x >= menuX && x < menuX + menuWidthPx() && row >= 0 && row < count) nextItem = row;
         }

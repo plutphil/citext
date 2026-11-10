@@ -201,6 +201,10 @@ private:
     void writeTerminalCodepoint(char32_t character);
     void drawTerminalGlyph(char32_t character, int x, int baseline, float red, float green, float blue);
     void executeTerminalControl(char command);
+    enum class TerminalPointerAction { Press, Release, Move };
+    bool handleTerminalPointer(const EditorPointerEvent& event, TerminalPointerAction action);
+    bool reportTerminalPointer(const EditorPointerEvent& event, TerminalPointerAction action);
+    void resetTerminalMouse();
     void writeTerminalInput(const std::string& input);
     void flushTerminalInput();
     void pollTerminalOutput();
@@ -218,12 +222,13 @@ private:
     void changeUiFontSize(int requested);
     bool loadFile();
     void openFile();
+    void saveAs();
     void saveFile();
     void handleModalClick(const EditorPointerEvent& event);
     bool handleModalKey(EditorKey key, const std::string& text);
     void adjustSetting(int row, int delta);
     void drawModal();
-    void startFileDialog(bool folder);
+    void startFileDialog(bool folder, bool save = false);
     void navigateFileDialog(const std::filesystem::path& path);
     void pollFileDialog();
     void activateFileDialogEntry(size_t index);
@@ -291,6 +296,9 @@ private:
         int screenColumns = 0, screenRows = 0;
         bool screenMode = false, alternateScreen = false, cursorVisible = true;
         bool carriageReturn = false, wrapPending = false, autoWrap = true;
+        int mouseMode = 0, mouseButton = 0;
+        int mouseColumn = -1, mouseRow = -1;
+        bool mouseSgr = false;
         int masterFd = -1, shellPid = -1;
 #endif
     };
@@ -368,6 +376,9 @@ private:
     bool terminalScreenMode = false, terminalAlternateScreen = false, terminalCursorVisible = true;
     bool terminalCarriageReturn = false;
     bool terminalWrapPending = false, terminalAutoWrap = true;
+    int terminalMouseMode = 0, terminalMouseButton = 0;
+    int terminalMouseColumn = -1, terminalMouseRow = -1;
+    bool terminalMouseSgr = false;
     int terminalMasterFd = -1, terminalShellPid = -1;
 #endif
     Clock::time_point start{}, windowShownAt{}, nextBlink{};
@@ -396,6 +407,7 @@ private:
     int terminalScrollbarGrabOffset = 0;
     size_t explorerScroll = 0, terminalScroll = 0;
     int explorerWidth = kExplorerWidth, terminalHeight = kTerminalHeight;
+    int extraTerminalWidth = 0;
     int explorerScrollbarGrabOffset = 0;
     bool running = true, pointerOverEditorArea = false;
     PointerCursor activePointerCursor = PointerCursor::Arrow;
@@ -403,6 +415,7 @@ private:
     bool extraTerminalSessionActive = false, drawingExtraTerminalPanel = false;
     bool draggingScrollbar = false, draggingHorizontalScrollbar = false, draggingSelection = false;
     bool draggingExplorerSplitter = false, draggingTerminalSplitter = false, draggingExplorerScrollbar = false;
+    bool draggingExtraTerminalSplitter = false;
     bool draggingTerminalScrollbar = false;
     bool draggingExtraTerminalScrollbar = false;
     bool selectionActive = false, awaitingClipboard = false, clipboardFallback = false;
@@ -427,13 +440,13 @@ private:
     bool blinkEnabled = true, highlightLine = true, lineNumbers = false, lineWrap = false, preferredSoftware = false;
     static constexpr int kPanelWidth = 400, kPanelHeight = 572, kSettingsRowHeight = 36, kSettingsRows = 14;
     bool internalFileDialog = false;
-    bool fileDialogFolder = false;
+    bool fileDialogFolder = false, fileDialogSave = false;
     std::filesystem::path fileDialogPath, fileDialogPending;
     std::vector<FileDialogEntry> fileDialogEntries;
     std::vector<std::pair<std::string, std::filesystem::path>> fileDialogPlaces;
     std::vector<std::string> recentLocations;
     std::future<FileDialogResult> fileDialogTask;
     size_t fileDialogSelected = 0, fileDialogScroll = 0;
-    std::string fileDialogError;
+    std::string fileDialogError, fileDialogName;
     static constexpr int kExplorerWidth = 220, kTerminalHeight = 180, kTabBarHeight = 32;
 };

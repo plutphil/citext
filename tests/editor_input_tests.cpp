@@ -2,6 +2,7 @@
 
 #include <X11/keysym.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/ioctl.h>
 #include <termios.h>
 #include <unistd.h>
@@ -37,6 +38,18 @@ struct EditorTestAccess {
         winsize size{};
         require(ioctl(slave, TIOCGWINSZ, &size) == 0 && size.ws_col == editor.terminalColumns() &&
             size.ws_row == editor.terminalVisibleRows(), "kernel PTY size should match displayed character dimensions");
+        editor.terminalFocused = true;
+        EditorKeyEvent enterEvent{};
+        enterEvent.key = EditorKey::Enter;
+        require(editor.handleKey(enterEvent), "terminal Enter should be handled");
+        std::string enterInput;
+        const auto enterDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < enterDeadline && enterInput.empty()) {
+            char buffer[16];
+            const ssize_t count = read(slave, buffer, sizeof(buffer));
+            if (count > 0) enterInput.append(buffer, size_t(count));
+        }
+        require(enterInput == "\r", "Enter should send one carriage return to raw-mode PTY applications");
         const std::string output = "\033[?1049h\033[2;3Hhello\033[6n\033]11;?\033\\\033(BA\033Pignored\033\\B";
         require(write(slave, output.data(), output.size()) == ssize_t(output.size()), "PTY output should be written");
         std::string replies;
@@ -62,7 +75,138 @@ struct EditorTestAccess {
             editor.pollTerminalOutput();
         require(editor.terminalScreen[1].substr(9, 3) == U"\u2500\u00e9Z" && editor.terminalCursorColumn == 12,
             "fragmented UTF-8 should decode into one terminal cell per codepoint");
+        verifyTerminalMouse(editor, slave);
         close(slave);
+    }
+
+    static void verifyTerminalMouse(Editor& editor, int slave) {
+        using Action = Editor::TerminalPointerAction;
+        auto expectInput = [&](const std::string& expected) {
+            std::string received;
+            pollfd descriptor{slave, POLLIN, 0};
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (std::chrono::steady_clock::now() < deadline &&
+                poll(&descriptor, 1, expected.empty() ? 20 : 100) > 0) {
+                char buffer[256];
+                const ssize_t count = read(slave, buffer, sizeof(buffer));
+                if (count > 0) received.append(buffer, size_t(count));
+                if (received.size() >= expected.size()) break;
+            }
+            require(received == expected, "mouse reports should match the negotiated protocol on the PTY");
+        };
+        auto control = [&](const std::string& sequence, char command) {
+            editor.terminalEscapeSequence = sequence;
+            editor.executeTerminalControl(command);
+        };
+        const int cellWidth = editor.uiGlyphs['W'].advance;
+        const int rowHeight = editor.uiLineHeight + editor.scaleUi(3);
+        const int left = editor.editorContentLeft() + editor.scaleUi(12);
+        const int top = editor.terminalOutputTop();
+        EditorPointerEvent click{left + 2 * cellWidth + 1, top + rowHeight + 1, 1};
+        editor.handleButtonPress(click);
+        require(editor.draggingTerminalSelection, "ordinary clicks should still start terminal selection");
+        editor.cancelPointerDrag();
+        expectInput("");
+
+        const std::string enable = "\033[?1000;1006h";
+        require(write(slave, enable.data(), enable.size()) == ssize_t(enable.size()), "mouse modes should reach the PTY");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (std::chrono::steady_clock::now() < deadline && !editor.terminalMouseSgr)
+            editor.pollTerminalOutput();
+        require(editor.terminalMouseMode == 1000 && editor.terminalMouseSgr,
+            "PTY output should negotiate mouse tracking and SGR encoding");
+        editor.terminalFocused = false;
+        editor.handleButtonPress(click);
+        require(editor.terminalFocused && !editor.draggingTerminalSelection,
+            "TUI clicks should focus the terminal without selecting text");
+        expectInput("\033[<0;3;2M");
+        require(editor.handleTerminalPointer(click, Action::Release), "SGR releases should be handled");
+        expectInput("\033[<0;3;2m");
+
+        click.button = 3;
+        click.control = click.alt = true;
+        editor.handleButtonPress(click);
+        expectInput("\033[<26;3;2M");
+        editor.handleTerminalPointer(click, Action::Release);
+        expectInput("\033[<26;3;2m");
+        click.control = click.alt = false;
+        click.button = 2;
+        editor.handleButtonPress(click);
+        expectInput("\033[<1;3;2M");
+        editor.handleTerminalPointer(click, Action::Release);
+        expectInput("\033[<1;3;2m");
+
+        click.button = 4;
+        editor.handleButtonPress(click);
+        expectInput("\033[<64;3;2M");
+        click.button = 5;
+        editor.handleButtonPress(click);
+        expectInput("\033[<65;3;2M");
+        require(!editor.handleTerminalPointer(click, Action::Release), "wheel releases should not be reported");
+        expectInput("");
+        click.button = 1;
+        click.shift = true;
+        editor.handleButtonPress(click);
+        require(editor.draggingTerminalSelection, "Shift should bypass application mouse reporting");
+        expectInput("");
+        editor.cancelPointerDrag();
+        click.shift = false;
+        require(!editor.handleTerminalPointer({left, top - 1, 1}, Action::Press),
+            "terminal headers should not be reported as TUI cells");
+        require(!editor.handleTerminalPointer({left - 1, top, 1}, Action::Press),
+            "terminal padding should not be reported as TUI cells");
+        editor.handlePointerMove(click.x + cellWidth, click.y);
+        expectInput("");
+
+        control("?1002", 'h');
+        editor.handleButtonPress(click);
+        expectInput("\033[<0;3;2M");
+        editor.handlePointerMove(click.x + cellWidth, click.y);
+        expectInput("\033[<32;4;2M");
+        editor.handlePointerMove(click.x + cellWidth + 1, click.y);
+        expectInput("");
+        require(editor.handleTerminalPointer({-10, -10, 1}, Action::Release),
+            "releases outside the terminal should end captured clicks");
+        expectInput("\033[<0;1;1m");
+        require(editor.terminalMouseButton == 0, "release should clear the captured mouse button");
+        control("?1003", 'h');
+        editor.handlePointerMove(click.x, click.y);
+        expectInput("\033[<35;3;2M");
+
+        control("?1003;1006", 'l');
+        control("?1000", 'h');
+        editor.handleButtonPress(click);
+        expectInput("\033[M" + std::string{char(32), char(35), char(34)});
+        editor.handleTerminalPointer(click, Action::Release);
+        expectInput("\033[M" + std::string{char(35), char(35), char(34)});
+        control("?9", 'h');
+        editor.handleButtonPress(click);
+        expectInput("\033[M" + std::string{char(32), char(35), char(34)});
+        editor.handleTerminalPointer(click, Action::Release);
+        expectInput("");
+        control("?9", 'l');
+        editor.handleButtonPress(click);
+        require(editor.draggingTerminalSelection, "disabling mouse tracking should restore ordinary selection");
+        editor.cancelPointerDrag();
+        expectInput("");
+
+        editor.threeColumnLayout = true;
+        editor.withExtraTerminalSession([&] { control("?1000;1006", 'h'); });
+        require(editor.terminalMouseMode == 0 && editor.extraTerminalSession.mouseMode == 1000 &&
+            editor.extraTerminalSession.mouseSgr, "mouse negotiation should remain isolated between terminal sessions");
+        std::swap(editor.terminalMasterFd, editor.extraTerminalSession.masterFd);
+        const int extraLeft = editor.editorContentRight() + editor.scaleUi(12);
+        const int extraTop = editor.menuBarHeight() + editor.scaleUi(32);
+        EditorPointerEvent extraClick{extraLeft + cellWidth + 1, extraTop + rowHeight + 1, 1};
+        editor.handleButtonPress(extraClick);
+        require(editor.extraTerminalFocused && !editor.terminalFocused,
+            "clicking the extra TUI should focus only its terminal");
+        expectInput("\033[<0;2;2M");
+        editor.handleTerminalPointer(extraClick, Action::Release);
+        expectInput("\033[<0;2;2m");
+        editor.withExtraTerminalSession([&] { editor.stopTerminalShell(); });
+        require(editor.extraTerminalSession.mouseMode == 0 && !editor.extraTerminalSession.mouseSgr,
+            "closing a terminal should reset its mouse negotiation");
     }
 
     struct State {
@@ -107,7 +251,7 @@ struct EditorTestAccess {
 
         editor.handlePointerMove(300, 100);
         editor.handleButtonPress({10, 10, 1, false, false});
-        editor.handleButtonPress({10, 30 + 3 * 32 + 1, 1, false, false});
+        editor.handleButtonPress({10, 30 + 4 * 32 + 1, 1, false, false});
 
         return {editor.lines, editor.cursorLine, editor.cursorColumn, editor.menuOpen,
                 static_cast<int>(editor.mode), editor.pointerOverEditorArea, editor.rendererBackend()};
@@ -169,6 +313,74 @@ struct EditorTestAccess {
         periodEvent.text = ".";
         require(editor.handleKey(periodEvent), "terminal period input should be handled");
         require(editor.terminalInput == ".", "period should reach the terminal input buffer");
+    }
+
+    static void verifyExtraTerminalLayout() {
+        Editor editor(nullptr, true, false);
+        editor.width = 1200;
+        editor.height = 800;
+        editor.uiGlyphs['W'].advance = 8;
+        editor.threeColumnLayout = true;
+        const int master = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+        require(master >= 0 && grantpt(master) == 0 && unlockpt(master) == 0, "extra terminal PTY should open");
+        const int slave = open(ptsname(master), O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+        require(slave >= 0, "extra terminal PTY slave should open");
+        editor.extraTerminalSession.masterFd = master;
+        auto verifySize = [&] {
+            winsize size{};
+            require(ioctl(slave, TIOCGWINSZ, &size) == 0 && size.ws_col == editor.extraTerminalColumns() &&
+                size.ws_row == editor.extraTerminalVisibleRows(),
+                "resizing the right divider should update the extra terminal PTY dimensions");
+        };
+        editor.resizeTerminal();
+        verifySize();
+        editor.withExtraTerminalSession([&] {
+            require(editor.terminalOutputTop() == editor.menuBarHeight() + editor.scaleUi(32),
+                "the second terminal should start below the menu, without a blank tab-bar gap");
+            require(editor.terminalVisibleRows() == editor.extraTerminalVisibleRows(),
+                "the second terminal should use its full column height");
+        });
+        const int split = editor.editorContentRight();
+        const int top = editor.menuBarHeight() + editor.scaleUi(4);
+        editor.handleButtonPress({split + editor.scaleUi(20), top, 1});
+        require(editor.extraTerminalFocused, "clicking the former gap should focus the second terminal");
+        editor.cancelPointerDrag();
+        require(editor.pointerCursorAt(split, top) == Editor::PointerCursor::ResizeHorizontal,
+            "the right divider should show a horizontal resize cursor above the editor tabs");
+        const int oldWidth = editor.extraTerminalWidthPx();
+        const int oldColumns = editor.terminalColumns();
+        const int oldHeight = editor.terminalHeightPx();
+        editor.handleButtonPress({split, top, 1});
+        require(editor.draggingExtraTerminalSplitter && !editor.draggingTerminalSelection,
+            "the right divider should start a splitter drag instead of text selection");
+        editor.handlePointerMove(split - 80, top);
+        require(editor.extraTerminalWidthPx() == oldWidth + 80 && editor.terminalColumns() < oldColumns,
+            "dragging the right divider left should widen the second terminal and shrink the editor column");
+        require(editor.terminalHeightPx() == oldHeight, "resizing the second terminal should preserve bottom pane height");
+        verifySize();
+        editor.handlePointerMove(editor.width + 100, top);
+        require(editor.extraTerminalWidthPx() == editor.scaleUi(220),
+            "dragging beyond the right edge should preserve the terminal minimum width");
+        verifySize();
+        editor.handlePointerMove(-100, top);
+        require(editor.editorContentRight() - editor.editorContentLeft() >= editor.scaleUi(220),
+            "dragging beyond the left edge should preserve the editor minimum width");
+        verifySize();
+        editor.cancelPointerDrag();
+        require(!editor.draggingExtraTerminalSplitter, "releasing a drag should stop resizing the second terminal");
+        const int releasedWidth = editor.extraTerminalWidthPx();
+        editor.handlePointerMove(split, top);
+        require(editor.extraTerminalWidthPx() == releasedWidth, "pointer movement after release should not resize the pane");
+        editor.uiZoomPercent = 150;
+        editor.handleButtonPress({editor.editorContentRight(), editor.menuBarHeight() + 10, 1});
+        editor.handlePointerMove(editor.width - editor.scaleUi(260), editor.menuBarHeight() + 10);
+        require(editor.extraTerminalWidthPx() == editor.scaleUi(260), "splitter drags should respect UI zoom");
+        verifySize();
+        editor.cancelPointerDrag();
+        editor.threeColumnLayout = false;
+        require(editor.extraTerminalWidthPx() == 0 && editor.editorContentRight() == editor.width,
+            "the normal layout should not reserve space for the second terminal");
+        close(slave);
     }
 
             static void verifyPointerCursors() {
@@ -292,6 +504,7 @@ int main() {
     EditorTestAccess::verifyTerminalRedraw();
     EditorTestAccess::verifyPointerCursors();
     EditorTestAccess::verifyTerminalPeriodInput();
+    EditorTestAccess::verifyExtraTerminalLayout();
     require(editorKeyFromNative(XK_Left) == EditorKey::Left, "X11 Left key should map to EditorKey::Left");
     require(editorKeyFromNative(XK_KP_Enter) == EditorKey::Enter, "X11 keypad Enter should map to EditorKey::Enter");
     require(editorKeyFromNative(XK_a) == static_cast<EditorKey>('A'), "X11 lowercase key should map to uppercase editor key");
