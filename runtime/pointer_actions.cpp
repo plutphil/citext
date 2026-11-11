@@ -15,7 +15,9 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
     if (handleTerminalPointer(event, TerminalPointerAction::Press)) return;
 #endif
     if (event.button == 4 || event.button == 5) {
-        if (explorerVisible && event.x < explorerWidthPx() && event.y >= menuBarHeight() && event.y < explorerContentBottom()) {
+        if (explorerVisible && event.x >= explorerPanelLeftPx() &&
+            event.x < explorerPanelLeftPx() + explorerWidthPx() &&
+            event.y >= menuBarHeight() && event.y < explorerContentBottom()) {
             size_t step = 3;
             if (event.button == 4) explorerScroll = explorerScroll > step ? explorerScroll - step : 0;
             else explorerScroll = std::min(maxExplorerScroll(), explorerScroll + step);
@@ -34,7 +36,8 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
             dirty = true;
             return;
         }
-        if (threeColumnLayout && event.x >= editorContentRight() && event.y >= menuBarHeight() &&
+        if (threeColumnLayout && event.x >= editorContentRight() &&
+            event.x < editorContentRight() + extraTerminalWidthPx() && event.y >= menuBarHeight() &&
             event.y < explorerContentBottom()) {
             if (event.control) {
                 withExtraTerminalSession([&] {
@@ -81,7 +84,7 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
         extraTerminalFocused = false;
         return;
     }
-    if (menuOpen < 0 && explorerVisible && std::abs(event.x - editorContentLeft()) <= scaleUi(5) &&
+    if (menuOpen < 0 && explorerVisible && std::abs(event.x - explorerSplitterX()) <= scaleUi(5) &&
         event.y >= barHeight && event.y < explorerContentBottom()) {
         draggingExplorerSplitter = true;
         terminalFocused = false;
@@ -113,7 +116,8 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
         dirty = true;
         return;
     }
-    if (threeColumnLayout && event.x >= editorContentRight() && event.y >= menuBarHeight() &&
+    if (threeColumnLayout && event.x >= editorContentRight() &&
+        event.x < editorContentRight() + extraTerminalWidthPx() && event.y >= menuBarHeight() &&
         event.y < explorerContentBottom()) {
         terminalFocused = false;
         extraTerminalFocused = true;
@@ -188,11 +192,14 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
         dirty = true;
         return;
     }
-    if (menuOpen < 0 && explorerVisible && event.x < explorerWidthPx() && event.y >= barHeight && event.y < explorerContentBottom()) {
+    if (menuOpen < 0 && explorerVisible && event.x >= explorerPanelLeftPx() &&
+        event.x < explorerPanelLeftPx() + explorerWidthPx() &&
+        event.y >= barHeight && event.y < explorerContentBottom()) {
         terminalFocused = false;
         extraTerminalFocused = false;
         int trackTop = barHeight + scaleUi(38);
-        if (event.x >= explorerWidthPx() - scaleUi(10) && event.y >= trackTop && event.y < explorerContentBottom() &&
+        if (event.x >= explorerPanelLeftPx() + explorerWidthPx() - scaleUi(10) &&
+            event.y >= trackTop && event.y < explorerContentBottom() &&
             maxExplorerScroll() > 0) {
             int trackHeight = std::max(1, explorerContentBottom() - trackTop);
             int thumbHeight = std::max(scaleUi(24), int(double(trackHeight) * explorerVisibleEntries() /
@@ -244,6 +251,11 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
                 }
                 if (row == 8) explorerVisible = !explorerVisible;
                 if (row == 9) terminalVisible = !terminalVisible;
+                if (row == 10) {
+                    explorerOnRight = !explorerOnRight;
+                    horizontalScroll = std::min(horizontalScroll, maxHorizontalScroll());
+                    resizeTerminal();
+                }
             }
         }
         menuOpen = -1;

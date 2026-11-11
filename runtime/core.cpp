@@ -77,6 +77,7 @@ void Editor::loadPreferences(bool backendExplicit, bool restoreLastFile) {
             else if (key == "text_padding") textPadding = std::clamp(std::stoi(value), 0, 16);
             else if (key == "line_numbers") lineNumbers = std::stoi(value) != 0;
             else if (key == "internal_file_dialog") internalFileDialog = std::stoi(value) != 0;
+            else if (key == "explorer_on_right") explorerOnRight = std::stoi(value) != 0;
             else if (key == "three_column_layout") threeColumnLayout = std::stoi(value) != 0;
             else if (key == "recent_location") {
                 std::string location;
@@ -135,6 +136,7 @@ void Editor::savePreferences() const {
            << "text_padding=" << textPadding << '\n'
            << "line_numbers=" << int(lineNumbers) << '\n'
            << "internal_file_dialog=" << int(internalFileDialog) << '\n'
+           << "explorer_on_right=" << int(explorerOnRight) << '\n'
            << "three_column_layout=" << int(threeColumnLayout) << '\n'
            << "renderer=" << (preferredSoftware ? "software" : "opengl") << '\n'
            << "workspace=" << std::quoted(workspaceRoot.u8string()) << '\n'

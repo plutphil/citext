@@ -333,6 +333,21 @@ struct EditorTestAccess {
         click(editor, 82, menuBarHeight(editor) + 9 * menuItemHeight(editor) + 8);
         require(editor.explorerVisible && editor.terminalVisible, "View menu should restore both panes");
 
+        click(editor, 82, 14);
+        click(editor, 82, menuBarHeight(editor) + 10 * menuItemHeight(editor) + 8);
+        require(editor.explorerOnRight && editor.editorContentLeft() == 0 &&
+            editor.editorContentRight() < editor.width, "View menu should dock the explorer on the right");
+        int oldRightExplorerWidth = editor.explorerWidthPx();
+        int rightExplorerSplitX = editor.explorerSplitterX();
+        editor.handleButtonPress({rightExplorerSplitX, editor.editorContentTop() + 12, 1, false, false});
+        editor.handlePointerMove(rightExplorerSplitX - 24, editor.editorContentTop() + 12);
+        editor.cancelPointerDrag();
+        require(editor.explorerWidthPx() > oldRightExplorerWidth,
+            "right-docked explorer splitter should resize the panel");
+        click(editor, 82, 14);
+        click(editor, 82, menuBarHeight(editor) + 10 * menuItemHeight(editor) + 8);
+        require(!editor.explorerOnRight, "View menu should return the explorer to the left");
+
         int oldExplorerWidth = editor.explorerWidthPx();
         int explorerSplitY = editor.editorContentTop() + 12;
         editor.handleButtonPress({oldExplorerWidth, explorerSplitY, 1, false, false});

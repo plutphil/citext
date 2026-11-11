@@ -85,6 +85,8 @@ private:
     int extraTerminalWidthPx() const;
     int maxExplorerWidthPx() const;
     int maxTerminalHeightPx() const;
+        int explorerPanelLeftPx() const;
+        int explorerSplitterX() const;
     int textContentLeft() const;
     int textViewportWidth() const;
     int editorContentBottom() const;
@@ -433,7 +435,8 @@ private:
     int explorerScrollbarGrabOffset = 0;
     bool running = true, pointerOverEditorArea = false;
     PointerCursor activePointerCursor = PointerCursor::Arrow;
-    bool explorerVisible = true, terminalVisible = true, terminalFocused = false, extraTerminalFocused = false;
+    bool explorerVisible = true, explorerOnRight = false, terminalVisible = true;
+    bool terminalFocused = false, extraTerminalFocused = false;
     bool extraTerminalSessionActive = false, drawingExtraTerminalPanel = false;
     bool draggingScrollbar = false, draggingHorizontalScrollbar = false, draggingSelection = false;
     bool draggingExplorerSplitter = false, draggingTerminalSplitter = false, draggingExplorerScrollbar = false;

@@ -8,16 +8,18 @@ void Editor::drawDockedPanels() {
     if (threeColumnLayout && !drawingExtraTerminalPanel) drawExtraTerminalPanel();
     if (explorerVisible && !drawingExtraTerminalPanel) {
         int panelWidth = explorerWidthPx();
+        int panelLeft = explorerPanelLeftPx();
         int top = menuBarHeight();
         int bottom = explorerContentBottom();
-        drawRect(0.f, float(top), float(panelWidth), float(bottom - top), 0.09f, 0.10f, 0.12f);
-        drawRect(float(panelWidth - scaleUi(2)), float(top), float(scaleUi(2)), float(bottom - top), 0.24f, 0.27f, 0.30f);
-        drawText("EXPLORER", float(scaleUi(10)), float(top + uiAscent + scaleUi(2)), fg[0], fg[1], fg[2]);
+        drawRect(float(panelLeft), float(top), float(panelWidth), float(bottom - top), 0.09f, 0.10f, 0.12f);
+        int dividerX = explorerOnRight ? panelLeft : panelLeft + panelWidth - scaleUi(2);
+        drawRect(float(dividerX), float(top), float(scaleUi(2)), float(bottom - top), 0.24f, 0.27f, 0.30f);
+        drawText("EXPLORER", float(panelLeft + scaleUi(10)), float(top + uiAscent + scaleUi(2)), fg[0], fg[1], fg[2]);
         std::string location = workspaceRoot.filename().u8string();
         if (location.empty()) location = workspaceRoot.u8string();
         int maxPathChars = std::max(4, (panelWidth - scaleUi(26)) / std::max(1, uiGlyphs['W'].advance));
         if (int(location.size()) > maxPathChars) location = "..." + location.substr(location.size() - size_t(maxPathChars - 3));
-        drawText(location, float(scaleUi(10)), float(top + scaleUi(30)), 0.56f, 0.62f, 0.69f);
+        drawText(location, float(panelLeft + scaleUi(10)), float(top + scaleUi(30)), 0.56f, 0.62f, 0.69f);
 
         int rowHeight = scaleUi(24);
         int listTop = top + scaleUi(38);
@@ -38,9 +40,9 @@ void Editor::drawDockedPanels() {
                                                 std::max(1, uiGlyphs['W'].advance)));
             if (label.size() > maxChars) label = label.substr(0, maxChars - 3) + "...";
             if (!filePath.empty() && item.path == std::filesystem::u8path(filePath))
-                drawRect(float(scaleUi(3)), float(y), float(panelWidth - scaleUi(12)), float(rowHeight),
+                drawRect(float(panelLeft + scaleUi(3)), float(y), float(panelWidth - scaleUi(12)), float(rowHeight),
                          0.18f, 0.22f, 0.25f);
-            drawText(label, float(scaleUi(10) + indent), float(y + (rowHeight - uiLineHeight) / 2 + uiAscent),
+            drawText(label, float(panelLeft + scaleUi(10) + indent), float(y + (rowHeight - uiLineHeight) / 2 + uiAscent),
                      item.directory ? 0.59f : fg[0], item.directory ? 0.76f : fg[1], item.directory ? 0.66f : fg[2]);
         }
         if (maxExplorerScroll() > 0) {
@@ -50,8 +52,8 @@ void Editor::drawDockedPanels() {
                                                           std::max<size_t>(1, explorerItems.size())));
             int travel = std::max(0, trackHeight - thumbHeight);
             int thumbTop = trackTop + int(double(explorerScroll) / maxExplorerScroll() * travel);
-            drawRect(float(panelWidth - scaleUi(8)), float(trackTop), float(scaleUi(6)), float(trackHeight), 0.07f, 0.08f, 0.10f);
-            drawRect(float(panelWidth - scaleUi(8)), float(thumbTop), float(scaleUi(6)), float(thumbHeight),
+            drawRect(float(panelLeft + panelWidth - scaleUi(8)), float(trackTop), float(scaleUi(6)), float(trackHeight), 0.07f, 0.08f, 0.10f);
+            drawRect(float(panelLeft + panelWidth - scaleUi(8)), float(thumbTop), float(scaleUi(6)), float(thumbHeight),
                      draggingExplorerScrollbar ? 0.62f : 0.38f, 0.67f, 0.74f);
         }
     }

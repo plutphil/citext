@@ -31,7 +31,7 @@ Editor::PointerCursor Editor::pointerCursorAt(int x, int y) const {
         std::abs(x - editorContentRight()) <= scaleUi(5) && y >= menuBarHeight() && y < explorerContentBottom()))
         return PointerCursor::ResizeHorizontal;
     if (draggingExplorerSplitter || (menuOpen < 0 && explorerVisible &&
-        std::abs(x - editorContentLeft()) <= scaleUi(5) && y >= menuBarHeight() && y < explorerContentBottom()))
+        std::abs(x - explorerSplitterX()) <= scaleUi(5) && y >= menuBarHeight() && y < explorerContentBottom()))
         return PointerCursor::ResizeHorizontal;
     if (draggingTerminalSplitter || (menuOpen < 0 && terminalVisible &&
         std::abs(y - editorContentBottom()) <= scaleUi(5) && x >= editorContentLeft() &&
@@ -50,13 +50,15 @@ Editor::PointerCursor Editor::pointerCursorAt(int x, int y) const {
     if (menuOpen >= 0) {
         int menuX = scaleUi(menuOpen == 0 ? 8 : 72);
         int row = (y - menuBarHeight()) / menuItemHeightPx();
-        int count = menuOpen == 0 ? 6 : 10;
+        int count = menuOpen == 0 ? 6 : 11;
         if (x >= menuX && x < menuX + menuWidthPx() && row >= 0 && row < count)
             return PointerCursor::Hand;
     }
-    if (explorerVisible && x < explorerWidthPx() && y >= menuBarHeight() && y < explorerContentBottom()) {
+    if (explorerVisible && x >= explorerPanelLeftPx() &&
+        x < explorerPanelLeftPx() + explorerWidthPx() && y >= menuBarHeight() && y < explorerContentBottom()) {
         int trackTop = menuBarHeight() + scaleUi(38);
-        if (maxExplorerScroll() > 0 && x >= explorerWidthPx() - scaleUi(10) && y >= trackTop)
+        if (maxExplorerScroll() > 0 &&
+            x >= explorerPanelLeftPx() + explorerWidthPx() - scaleUi(10) && y >= trackTop)
             return PointerCursor::Hand;
         if (y >= trackTop) {
             size_t row = explorerScroll + size_t((y - trackTop) / scaleUi(24));
@@ -70,11 +72,12 @@ Editor::PointerCursor Editor::pointerCursorAt(int x, int y) const {
         size_t index = tabScroll + size_t((x - editorContentLeft()) / tabWidthPx());
         return index < tabs.size() ? PointerCursor::Hand : PointerCursor::Arrow;
     }
-    if (threeColumnLayout && x >= editorContentRight() &&
+    if (threeColumnLayout && x >= editorContentRight() && x < editorContentRight() + extraTerminalWidthPx() &&
         y >= menuBarHeight() + scaleUi(32) && x >= width - scrollbarWidthPx() && x < width &&
         y < explorerContentBottom() - scaleUi(6) &&
         maxExtraTerminalScroll() > 0) return PointerCursor::Hand;
-    if (threeColumnLayout && x >= editorContentRight() && y >= menuBarHeight() &&
+    if (threeColumnLayout && x >= editorContentRight() && x < editorContentRight() + extraTerminalWidthPx() &&
+        y >= menuBarHeight() &&
         y < height - statusBarHeight()) return PointerCursor::Text;
     if (terminalVisible && x >= editorContentLeft() && x < editorContentRight() && y >= editorContentBottom() &&
         y < explorerContentBottom())
@@ -147,7 +150,8 @@ void Editor::handlePointerMove(int x, int y) {
         horizontalScroll = std::min(horizontalScroll, maxHorizontalScroll());
         dirty = true;
     } else if (draggingExplorerSplitter) {
-        int pixels = std::clamp(x, scaleUi(140), maxExplorerWidthPx());
+        int requestedWidth = explorerOnRight ? width - x : x;
+        int pixels = std::clamp(requestedWidth, scaleUi(140), maxExplorerWidthPx());
         explorerWidth = std::max(140, (pixels * 100 + uiZoomPercent / 2) / uiZoomPercent);
         resizeTerminal();
         dirty = true;

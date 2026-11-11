@@ -25,21 +25,28 @@ size_t Editor::visibleTabCount() const {
     return std::max<size_t>(1, size_t(available / tabWidthPx()));
 }
 int Editor::editorContentTop() const { return menuBarHeight() + tabBarHeight(); }
-int Editor::maxExplorerWidthPx() const { return std::max(scaleUi(140), width - scaleUi(220)); }
+int Editor::maxExplorerWidthPx() const {
+    return std::max(scaleUi(140), width - scaleUi(220) - (threeColumnLayout ? scaleUi(220) : 0));
+}
 int Editor::maxTerminalHeightPx() const {
     return std::max(scaleUi(80), height - statusBarHeight() - editorContentTop() - scaleUi(80));
 }
 int Editor::explorerWidthPx() const { return explorerVisible ? std::clamp(scaleUi(explorerWidth), scaleUi(140), maxExplorerWidthPx()) : 0; }
 int Editor::terminalHeightPx() const { return terminalVisible ? std::clamp(scaleUi(terminalHeight), scaleUi(80), maxTerminalHeightPx()) : 0; }
-int Editor::editorContentLeft() const { return explorerWidthPx(); }
+int Editor::explorerPanelLeftPx() const { return explorerOnRight ? width - explorerWidthPx() : 0; }
+int Editor::explorerSplitterX() const { return explorerOnRight ? explorerPanelLeftPx() : explorerWidthPx(); }
+int Editor::editorContentLeft() const { return explorerOnRight ? 0 : explorerWidthPx(); }
 int Editor::extraTerminalWidthPx() const {
     if (!threeColumnLayout) return 0;
-    int available = std::max(0, width - editorContentLeft());
+    int rightExplorerWidth = explorerOnRight ? explorerWidthPx() : 0;
+    int available = std::max(0, width - editorContentLeft() - rightExplorerWidth);
     int maximum = available - std::min(available / 2, scaleUi(220));
     return std::clamp(extraTerminalWidth > 0 ? scaleUi(extraTerminalWidth) : available / 3,
                       std::min(scaleUi(220), maximum), maximum);
 }
-int Editor::editorContentRight() const { return width - extraTerminalWidthPx(); }
+int Editor::editorContentRight() const {
+    return width - extraTerminalWidthPx() - (explorerOnRight ? explorerWidthPx() : 0);
+}
 int Editor::textContentLeft() const {
     return editorContentLeft() + textPaddingPx() * 2 + lineNumberGutterWidth() +
            (lineNumbers ? scaleUi(6) : 0);

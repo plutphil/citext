@@ -196,8 +196,8 @@ void Editor::drawMenus() {
     drawText("View", float(scaleUi(84)), baseline, 0.92f, 0.94f, 0.97f);
     if (menuOpen < 0) return;
     const char* fileItems[] = {"Open    Ctrl+O", "Save    Ctrl+S", "Save As...", "Open Folder...", "Settings", "Quit"};
-    const char* viewItems[] = {"Zoom in", "Zoom out", "Reset zoom", "UI zoom in", "UI zoom out", "Reset UI zoom", "Line numbers", "Line wrap", "File explorer", "Terminal"};
-    int count = menuOpen == 0 ? 6 : 10;
+    const char* viewItems[] = {"Zoom in", "Zoom out", "Reset zoom", "UI zoom in", "UI zoom out", "Reset UI zoom", "Line numbers", "Line wrap", "File explorer", "Terminal", "Explorer on right"};
+    int count = menuOpen == 0 ? 6 : 11;
     int x = menuOpen == 0 ? fileX : viewX;
     int y = bar;
     drawRect(float(x), float(y), float(menuWidth), float(count * menuItemHeight), 0.12f, 0.13f, 0.16f);
@@ -214,7 +214,8 @@ void Editor::drawMenus() {
             int checkY = y + i * menuItemHeight + (menuItemHeight - checkSize) / 2;
             drawRect(float(checkX), float(checkY), float(checkSize), float(checkSize), 0.05f, 0.06f, 0.08f);
             if ((i == 6 && lineNumbers) || (i == 7 && lineWrap) ||
-                (i == 8 && explorerVisible) || (i == 9 && terminalVisible))
+                (i == 8 && explorerVisible) || (i == 9 && terminalVisible) ||
+                (i == 10 && explorerOnRight))
                 drawText("x", float(checkX + scaleUi(4)), itemBaseline, 0.92f, 0.94f, 0.97f);
         } else drawText(viewItems[i], float(x + scaleUi(10)), itemBaseline, 0.92f, 0.94f, 0.97f);
     }
