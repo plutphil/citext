@@ -9,7 +9,7 @@ fi
 
 build_root=${BUILD_ROOT:-"$project_root/build-all"}
 screenshot_dir=${SCREENSHOT_DIR:-"$project_root/screenshots/platform-test"}
-input_file=${1:-"$project_root/src/runtime/editor_input.cpp"}
+input_file=${1:-"$project_root/runtime/input.cpp"}
 
 if [ -z "${DISPLAY:-}" ]; then
     printf '%s\n' 'An X11 DISPLAY is required for the Linux replay.' >&2

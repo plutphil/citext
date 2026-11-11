@@ -33,7 +33,9 @@ The 60-frame in-program screenshots have mean absolute channel error `0.00023215
 
 ## Reproduce
 
+The original trials used the former `src/editor_render.cpp` fixture. Its current counterpart is [renderer/document.cpp](renderer/document.cpp); rerunning with the current source will not reproduce the original fixture byte for byte.
+
 ```sh
-./build/citetext --benchmark x11 --frames 60 --screenshot screenshots/editor-x11.ppm src/editor_render.cpp
-./build/citetext --benchmark gl --frames 60 --screenshot screenshots/editor-gl.ppm src/editor_render.cpp
+./build/citetext --benchmark x11 --frames 60 --screenshot screenshots/editor-x11.ppm renderer/document.cpp
+./build/citetext --benchmark gl --frames 60 --screenshot screenshots/editor-gl.ppm renderer/document.cpp
 ```

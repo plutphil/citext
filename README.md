@@ -5,16 +5,59 @@ A C++17 text editor and rendering benchmark with Linux/X11 and Windows backends.
 ## Source Layout
 
 - `include/lazy_editor/`: public editor, input, and renderer API.
-- `src/app/`: editor executable entry point.
-- `src/runtime/`: input commands, editing, document tabs, explorer, settings, layout, and terminal screen state.
-- `src/platform/x11/`: X11 windows, event loop, clipboard, cursors, dialogs, image presentation, and POSIX PTY transport.
-- `src/platform/win32/`: matching Windows services and one-shot terminal commands.
-- `src/renderer/`: document and panel drawing, syntax colors, font caches, and software/OpenGL rendering.
-- `src/benchmark/`: standalone benchmark window and text backends; `benchmarks/` contains its entry point.
+- `app/`: editor executable entry point, `main.cpp`.
+- `runtime/`: input commands, editing, document tabs, explorer, settings, layout, and terminal screen state.
+- `platform/x11/`: X11 windows, event loop, clipboard, cursors, dialogs, image presentation, and POSIX PTY transport.
+- `platform/win32/`: matching Windows services and one-shot terminal commands.
+- `renderer/`: document and panel drawing, syntax colors, font caches, and software/OpenGL rendering.
+- `benchmarks/`: standalone benchmark entry points, with window and text backends in `backends/`.
+
+Implementation filenames describe their responsibility without an `editor_` prefix; platform directories distinguish otherwise matching filenames such as `input.cpp` and `window.cpp`. The obsolete `src/` layout and its unused monolithic input and renderer copies have been removed.
 
 CMake discovers implementation files with module-scoped `GLOB_RECURSE CONFIGURE_DEPENDS`, selecting only the current platform directory. Adding or removing a source in these directories triggers reconfiguration on the next build. Platform and renderer object libraries are assembled into the `editor_runtime` static library; consumers continue linking that target.
 
-X11/Win32 are system integrations, while software/OpenGL are rendering choices. Input handling calls native services for clipboard, cursor, dialogs, and terminal keys, and calls the renderer to rebuild font caches without making WGL/GLX calls itself. The internal `Editor` class still owns shared state and native handles; this is a source and service-boundary separation, not a fully platform-independent document-model library. Its internal header remains at `src/editor.h` for tests and implementation units.
+X11/Win32 are system integrations, while software/OpenGL are rendering choices. Input handling calls native services for clipboard, cursor, dialogs, and terminal keys, and calls the renderer to rebuild font caches without making WGL/GLX calls itself. The internal `Editor` class still owns shared state and native handles; this is a source and service-boundary separation, not a fully platform-independent document-model library. Its internal header is `runtime/editor.h` for tests and implementation units.
+
+## Dependency Graph
+
+Solid arrows below mean CMake target dependencies; dashed arrows mean header dependencies. Platform and renderer objects are included in the runtime archive, not separate shared libraries. Only the host platform is selected. OpenGL dependencies are conditional on `EDITOR_ENABLE_OPENGL`; the Linux benchmark requires OpenGL independently.
+
+```mermaid
+flowchart TD
+  app["citetext: app/main.cpp"] --> runtime["editor_runtime: runtime/"]
+  tests["Input tests and UI replay: tests/"] --> runtime
+  runtime --> renderer["editor_renderer: renderer/ (OBJECT)"]
+  runtime --> platform["editor_platform: platform/x11/ OR platform/win32/ (OBJECT)"]
+  runtime --> freetype["FreeType"]
+  renderer --> freetype
+  runtime --> native["X11 + Xext OR Win32 system libraries"]
+  renderer --> rendernative["X11 + Xext on Linux"]
+  platform --> native
+  renderer --> gl["OpenGL (optional for editor)"]
+  platform --> gl
+  app -.-> api["include/lazy_editor/editor.h"]
+  api -.-> renderapi["include/lazy_editor/renderer.h"]
+  runtime -.-> internal["runtime/editor.h: shared Editor state"]
+  renderer -.-> internal
+  platform -.-> internal
+  tests -.-> internal
+  internal -.-> renderapi
+  internal -.-> inputapi["include/lazy_editor/input.h"]
+  internal -.-> platformapi["include/lazy_editor/platform.h"]
+  platformapi -.-> inputapi
+  bench["bench: benchmarks/ + benchmarks/backends/"] --> benchdeps["SDL2, GLFW3, FreeType, Cairo, X11, OpenGL"]
+```
+
+The graph shows build and include relationships, not a claim of runtime independence: runtime commands call renderer and native services, and renderer/platform implementations access the same internal `Editor` state. Benchmarks do not depend on the editor targets.
+
+Generate a detailed graph of the actual configured CMake targets (including transitive system libraries) with:
+
+```sh
+cmake -S . -B build --graphviz=build/dependencies.dot
+dot -Tsvg build/dependencies.dot -o build/dependencies.svg
+```
+
+The second command requires Graphviz. Use `-DEDITOR_ENABLE_OPENGL=OFF -DBUILD_BENCHMARKS=OFF` in a separate build directory to inspect a software-only configuration.
 
 ## Build Everything
 
@@ -87,7 +130,7 @@ Run `copilot` in the terminal to start Copilot CLI. CLI authentication is separa
 
 ```sh
 CITETEXT_TERMINAL_SMOKE_COMMAND='timeout --kill-after=2s 8s copilot --disable-builtin-mcps --log-level none' \
-  ./build/editor_ui_replay src/runtime/editor_input.cpp "$PWD/build/ui-replay-copilot"
+  ./build/editor_ui_replay runtime/input.cpp "$PWD/build/ui-replay-copilot"
 ```
 
 Use an absolute output directory for UI replay because its Bash completion test changes the shell's working directory.
