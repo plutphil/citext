@@ -38,7 +38,8 @@ void Editor::copyTerminalSelection() {
 void Editor::updateTerminalSelection(int x, int y) {
     int outputTop = terminalOutputTop();
     int panelBottom = terminalOutputBottom();
-    int rowHeight = std::max(1, uiLineHeight + scaleUi(3));
+    const Glyph* glyphs = terminalGlyphCache(activeTerminalFontSize());
+    int rowHeight = std::max(1, terminalFontLineHeight(activeTerminalFontSize()) + scaleUi(3));
     int visible = std::max(0, (panelBottom - outputTop) / rowHeight);
     size_t lineCount = terminalLineCount();
     if (lineCount == 0 || visible == 0) return;
@@ -57,7 +58,7 @@ void Editor::updateTerminalSelection(int x, int y) {
     int advance = 0;
     while (column < line.size()) {
         unsigned char character = static_cast<unsigned char>(line[column]);
-        int glyphAdvance = character >= 32 ? uiGlyphs[std::min<int>(character, 127)].advance : 0;
+        int glyphAdvance = character >= 32 ? glyphs[std::min<int>(character, 127)].advance : 0;
         if (cursorX < advance + glyphAdvance / 2) break;
         advance += glyphAdvance;
         ++column;

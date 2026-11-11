@@ -67,6 +67,7 @@ void Editor::runTerminalCommand() {
 
 bool Editor::startTerminalShell() {
     if (terminalMasterFd >= 0) return true;
+    if (!ensureTerminalFontCache(activeTerminalFontSize())) return false;
     int master = posix_openpt(O_RDWR | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
     if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0) {
         if (master >= 0) close(master);

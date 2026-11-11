@@ -23,7 +23,8 @@ void buildVisibleGlyphData(Glyph& glyph) {
 
 }
 
-bool Editor::buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int* outAscent, int* outLineHeight) {
+bool Editor::buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int* outAscent, int* outLineHeight,
+                             unsigned int* atlasTexture) {
     FT_Library library = nullptr;
     FT_Face face = nullptr;
     if (FT_Init_FreeType(&library)) return false;
@@ -54,9 +55,6 @@ bool Editor::buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int*
     }
 
     if (outAscent) *outAscent = int(face->size->metrics.ascender >> 6);
-#ifndef _WIN32
-    if (uiFont) terminalGlyphs.clear();
-#endif
     if (outLineHeight) *outLineHeight = std::max(pixelSize + 2, int(face->size->metrics.height >> 6));
     const int cellWidth = pixelSize + 4;
     const int cellHeight = pixelSize + 4;
@@ -101,8 +99,8 @@ bool Editor::buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int*
     }
 
 #if EDITOR_ENABLE_OPENGL
-    if (rendererBackend() == RendererBackend::OpenGL) {
-        GLuint& texture = uiFont ? uiAtlas : atlas;
+    if (rendererBackend() == RendererBackend::OpenGL && context) {
+        GLuint& texture = atlasTexture ? *atlasTexture : (uiFont ? uiAtlas : atlas);
         if (texture) glDeleteTextures(1, &texture);
         glGenTextures(1, &texture);
         glBindTexture(GL_TEXTURE_2D, texture);
@@ -124,18 +122,21 @@ bool Editor::buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int*
 
 #ifndef _WIN32
 void Editor::drawTerminalGlyph(char32_t character, int x, int baseline, float red, float green, float blue) {
+    const int pixelSize = activeTerminalFontSize();
+    if (!ensureTerminalFontCache(pixelSize)) return;
+    const Glyph* baseGlyphs = terminalGlyphCache(pixelSize);
     const Glyph* glyph = nullptr;
-    if (character < 128) glyph = &uiGlyphs[character];
+    if (character < 128) glyph = &baseGlyphs[character];
     else {
         auto found = terminalGlyphs.find(character);
         if (found == terminalGlyphs.end()) {
-            Glyph loaded = uiGlyphs[127];
+            Glyph loaded = baseGlyphs[127];
             FT_Library library = nullptr;
             FT_Face face = nullptr;
             if (FT_Init_FreeType(&library) == 0) {
                 if (FT_New_Face(library, "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf", 0, &face) != 0)
                     FT_New_Face(library, "/usr/share/fonts/TTF/DejaVuSansMono.ttf", 0, &face);
-                if (face && FT_Set_Pixel_Sizes(face, 0, uiFontSize) == 0 && FT_Get_Char_Index(face, character) &&
+                if (face && FT_Set_Pixel_Sizes(face, 0, pixelSize) == 0 && FT_Get_Char_Index(face, character) &&
                     FT_Load_Char(face, character, FT_LOAD_RENDER) == 0) {
                     const auto slot = face->glyph;
                     loaded.width = int(slot->bitmap.width);
@@ -156,10 +157,21 @@ void Editor::drawTerminalGlyph(char32_t character, int x, int baseline, float re
         glyph = &found->second;
     }
     if (rendererBackend() == RendererBackend::Software) {
-        drawSoftwareGlyph(*glyph, x + glyph->left, baseline - glyph->top, red, green, blue);
+        const int panelLeft = drawingExtraTerminalPanel ? editorContentRight() : editorContentLeft();
+        const int panelWidth = drawingExtraTerminalPanel ? extraTerminalWidthPx()
+            : std::max(1, editorContentRight() - panelLeft);
+        drawSoftwareGlyph(*glyph, x + glyph->left, baseline - glyph->top, red, green, blue,
+                          panelLeft, panelLeft + panelWidth - scrollbarWidthPx());
     }
 #if EDITOR_ENABLE_OPENGL
     else {
+        const int panelLeft = drawingExtraTerminalPanel ? editorContentRight() : editorContentLeft();
+        const int panelWidth = drawingExtraTerminalPanel ? extraTerminalWidthPx()
+            : std::max(1, editorContentRight() - panelLeft);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(panelLeft, height - terminalOutputBottom(),
+                  std::max(0, panelWidth - scrollbarWidthPx()), terminalOutputBottom() - terminalOutputTop());
+        glBindTexture(GL_TEXTURE_2D, terminalAtlasForSize(pixelSize));
         glDisable(GL_TEXTURE_2D);
         glBegin(GL_QUADS);
         for (int row = 0; row < glyph->height; ++row) {
@@ -177,6 +189,7 @@ void Editor::drawTerminalGlyph(char32_t character, int x, int baseline, float re
         }
         glEnd();
         glEnable(GL_TEXTURE_2D);
+        glDisable(GL_SCISSOR_TEST);
     }
 #endif
 }

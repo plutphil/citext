@@ -409,8 +409,9 @@ struct EditorTestAccess {
         int terminalTextX = editor.editorContentLeft() + editor.scaleUi(12);
         editor.handleButtonPress({terminalTextX, terminalTextY, 1, false, false});
         int selectedWidth = 0;
+        const Glyph* terminalGlyphs = editor.terminalGlyphCache(editor.terminalFontSize);
         for (size_t column = 0; column < 4; ++column)
-            selectedWidth += editor.uiGlyphs[static_cast<unsigned char>("copy me"[column])].advance;
+            selectedWidth += terminalGlyphs[static_cast<unsigned char>("copy me"[column])].advance;
         editor.handlePointerMove(terminalTextX + selectedWidth, terminalTextY);
         editor.cancelPointerDrag();
         EditorTestAccess::terminalShortcut(editor, 'C');
@@ -424,8 +425,26 @@ struct EditorTestAccess {
         for (int line = 0; line < 80; ++line)
             editor.terminalOutput.push_back("terminal scroll line " + std::to_string(line));
         int originalUiFontSize = editor.uiFontSize;
+        int originalTerminalFontSize = editor.terminalFontSize;
+        int originalExtraTerminalFontSize = editor.extraTerminalSession.fontSize;
         editor.handleButtonPress({terminalTextX, terminalTextY, 4, true, false});
-        require(editor.uiFontSize > originalUiFontSize, "Ctrl+wheel over terminal should zoom terminal text");
+        require(editor.terminalFontSize > originalTerminalFontSize && editor.uiFontSize == originalUiFontSize &&
+            editor.extraTerminalSession.fontSize == originalExtraTerminalFontSize,
+            "Ctrl+wheel over terminal should zoom only that console");
+        editor.terminalOutput.clear();
+        editor.terminalOutputColors.clear();
+        editor.terminalCurrentLine.clear();
+        render(editor);
+        int overlapCheckX = editor.editorContentRight() + editor.scaleUi(20);
+        int overlapCheckY = editor.terminalOutputTop() + 4;
+        unsigned int neighboringPanePixel = editor.softwarePixels[size_t(overlapCheckY) * editor.width + overlapCheckX];
+        editor.terminalOutput.assign(1, std::string(200, 'M'));
+        render(editor);
+        require(editor.softwarePixels[size_t(overlapCheckY) * editor.width + overlapCheckX] == neighboringPanePixel,
+            "middle terminal text should be clipped at the neighboring terminal pane");
+        editor.terminalOutput.clear();
+        for (int line = 0; line < 80; ++line)
+            editor.terminalOutput.push_back("terminal scroll line " + std::to_string(line));
         require(editor.maxTerminalScroll() > 0, "long terminal output should have a scrollbar");
         int trackX = editor.width - editor.scrollbarWidthPx() + editor.scaleUi(8);
         int trackTop = editor.terminalOutputTop();
@@ -607,6 +626,20 @@ struct EditorTestAccess {
         require(editor.extraTerminalFocused, "the second terminal should fill the space beside the editor tabs");
         click(editor, editor.editorContentRight() + editor.scaleUi(20), editor.editorContentTop() + editor.scaleUi(50));
         require(editor.extraTerminalFocused, "clicking the third column should focus its shell");
+        int extraTerminalUiFontSize = editor.uiFontSize;
+        int extraTerminalPrimarySize = editor.terminalFontSize;
+        int extraTerminalSize = editor.extraTerminalSession.fontSize;
+        editor.handleButtonPress({editor.editorContentRight() + editor.scaleUi(20),
+                                  editor.editorContentTop() + editor.scaleUi(50), 4, true, false});
+        require(editor.extraTerminalSession.fontSize > extraTerminalSize &&
+            editor.terminalFontSize == extraTerminalPrimarySize && editor.uiFontSize == extraTerminalUiFontSize,
+            "Ctrl+wheel over the third-column terminal should zoom only that console");
+        editor.extraTerminalSession.fontSize = editor.terminalFontSize;
+        require(editor.ensureTerminalFontCache(editor.terminalFontSize) &&
+            editor.ensureTerminalFontCache(editor.extraTerminalSession.fontSize) &&
+            editor.terminalAtlasForSize(editor.terminalFontSize) ==
+                editor.terminalAtlasForSize(editor.extraTerminalSession.fontSize),
+            "consoles at the same font size should reuse one glyph atlas");
     #ifndef _WIN32
         require(editor.extraTerminalSession.masterFd >= 0, "clicking the third column should keep its PTY live");
     #endif

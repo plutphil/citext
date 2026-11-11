@@ -153,8 +153,16 @@ private:
 #endif
     bool beginSoftwareFrame();
     void endSoftwareFrame();
-    bool buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int* outAscent, int* outLineHeight);
+    bool buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int* outAscent, int* outLineHeight,
+                         unsigned int* atlasTexture = nullptr);
     bool rebuildFontCache(bool uiFont);
+    bool ensureTerminalFontCache(int pixelSize);
+    const Glyph* terminalGlyphCache(int pixelSize) const;
+    int terminalFontAscent(int pixelSize) const;
+    int terminalFontLineHeight(int pixelSize) const;
+    unsigned int terminalAtlasForSize(int pixelSize) const;
+    int activeTerminalFontSize() const;
+    int terminalFontSizeFor(int storedSize) const;
     void drawSoftwareGlyph(const Glyph& glyph, int x, int y, float r, float g, float b,
                            int clipLeft = 0, int clipRight = -1);
     void fillSoftwareRect(int x, int y, int w, int h, float r, float g, float b, float alpha = 1.f);
@@ -170,6 +178,7 @@ private:
     std::vector<int> syntaxColors(const std::string& line, bool& blockComment) const;
     void drawRect(float x, float y, float w, float h, float r, float g, float b);
     void drawText(const std::string& text, float x, float baseline, float r, float g, float b);
+    void drawTerminalText(const std::string& text, float x, float baseline, float r, float g, float b);
     void drawScrollbar();
     void drawStatusBar();
     void drawTabCloseControl(size_t index, int tabLeft, int top);
@@ -220,6 +229,7 @@ private:
     void changeFontSize(int requested);
     void changeUiZoom(int requested);
     void changeUiFontSize(int requested);
+    void changeTerminalFontSize(int requested);
     bool loadFile();
     void openFile();
     void saveAs();
@@ -276,6 +286,7 @@ private:
         std::vector<std::vector<unsigned short>> outputColors;
         std::string input, currentLine;
         std::vector<unsigned short> currentColors;
+        int fontSize = kUiFontSize;
         size_t scroll = 0;
         bool selectionActive = false, draggingSelection = false;
         size_t selectionAnchorLine = 0, selectionAnchorColumn = 0;
@@ -300,6 +311,15 @@ private:
         int mouseColumn = -1, mouseRow = -1;
         bool mouseSgr = false;
         int masterFd = -1, shellPid = -1;
+#endif
+    };
+
+    struct TerminalFontCache {
+        Glyph glyphs[128]{};
+        int ascent = 0, lineHeight = 0;
+        bool built = false;
+#if EDITOR_ENABLE_OPENGL
+        GLuint atlas = 0;
 #endif
     };
 
@@ -343,6 +363,7 @@ private:
 #endif
     Glyph glyphs[128]{};
     Glyph uiGlyphs[128]{};
+    std::unordered_map<int, TerminalFontCache> terminalFontCaches;
     std::vector<std::string> lines;
     std::string filePath;
     std::string clipboardText;
@@ -394,6 +415,7 @@ private:
     static constexpr int menuItemHeight = 32;
     static constexpr int menuWidth = 220;
     int fontSize = kDefaultFontSize, uiFontSize = kUiFontSize, uiZoomPercent = 100;
+    int terminalFontSize = kUiFontSize;
     int caretWidth = 4, scrollbarWidth = 20, textPadding = 0;
     int ascent = 0, lineHeight = 26, uiAscent = 0, uiLineHeight = 16;
     size_t cursorLine = 0, cursorColumn = 0, scroll = 0;

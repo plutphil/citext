@@ -17,6 +17,8 @@ Editor::~Editor() {
         wglMakeCurrent(deviceContext, context);
         if (atlas) glDeleteTextures(1, &atlas);
         if (uiAtlas) glDeleteTextures(1, &uiAtlas);
+        for (auto& entry : terminalFontCaches)
+            if (entry.second.atlas) glDeleteTextures(1, &entry.second.atlas);
         wglMakeCurrent(nullptr, nullptr);
         wglDeleteContext(context);
     }

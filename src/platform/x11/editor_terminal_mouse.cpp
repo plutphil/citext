@@ -40,6 +40,7 @@ bool Editor::reportTerminalPointer(const EditorPointerEvent& event, TerminalPoin
     const bool press = action == TerminalPointerAction::Press;
     const bool release = action == TerminalPointerAction::Release;
     const bool move = action == TerminalPointerAction::Move;
+    if (press && event.control && event.button >= 4) return false;
     const bool captured = !press && terminalMouseButton != 0;
     if (event.shift && !captured) return false;
     if (release && (!captured || event.button != terminalMouseButton)) return false;
@@ -48,8 +49,9 @@ bool Editor::reportTerminalPointer(const EditorPointerEvent& event, TerminalPoin
 
     const int left = (extraTerminalSessionActive ? editorContentRight() : editorContentLeft()) + scaleUi(12);
     const int top = terminalOutputTop();
-    const int cellWidth = std::max(1, uiGlyphs['W'].advance);
-    const int rowHeight = std::max(1, uiLineHeight + scaleUi(3));
+    const Glyph* glyphs = terminalGlyphCache(activeTerminalFontSize());
+    const int cellWidth = std::max(1, glyphs['W'].advance);
+    const int rowHeight = std::max(1, terminalFontLineHeight(activeTerminalFontSize()) + scaleUi(3));
     const int columns = terminalColumns();
     const int rows = std::clamp(terminalVisibleRows(), 1, 200);
     if (!captured && (terminalScroll != 0 || event.x < left || event.x >= left + columns * cellWidth ||

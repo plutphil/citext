@@ -38,6 +38,27 @@ void Editor::changeUiFontSize(int requested) {
         std::fprintf(stderr, "Could not rebuild UI glyph cache at %d px\n", next);
         return;
     }
+#ifndef _WIN32
+    terminalGlyphs.clear();
+    extraTerminalSession.glyphs.clear();
+#endif
+    dirty = true;
+    savePreferences();
+}
+
+void Editor::changeTerminalFontSize(int requested) {
+    int next = std::clamp(requested, 8, 48);
+    if (next == activeTerminalFontSize()) return;
+    if (!ensureTerminalFontCache(next)) {
+        std::fprintf(stderr, "Could not build terminal glyph cache at %d px\n", next);
+        return;
+    }
+    terminalFontSize = next;
+#ifndef _WIN32
+    terminalGlyphs.clear();
+#endif
+    terminalScroll = std::min(terminalScroll, maxTerminalScroll());
+    resizeTerminal();
     dirty = true;
     savePreferences();
 }

@@ -25,7 +25,7 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
         if (terminalVisible && event.x >= editorContentLeft() && event.y >= editorContentBottom() &&
             event.x < editorContentRight() && event.y < explorerContentBottom()) {
             if (event.control) {
-                changeUiFontSize(uiFontSize + (event.button == 4 ? 2 : -2));
+                changeTerminalFontSize(activeTerminalFontSize() + (event.button == 4 ? 2 : -2));
                 return;
             }
             size_t maxScroll = maxTerminalScroll();
@@ -36,6 +36,12 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
         }
         if (threeColumnLayout && event.x >= editorContentRight() && event.y >= menuBarHeight() &&
             event.y < explorerContentBottom()) {
+            if (event.control) {
+                withExtraTerminalSession([&] {
+                    changeTerminalFontSize(activeTerminalFontSize() + (event.button == 4 ? 2 : -2));
+                });
+                return;
+            }
             withExtraTerminalSession([&] {
                 if (event.button == 4) terminalScroll = std::min(maxTerminalScroll(), terminalScroll + 3);
                 else terminalScroll = terminalScroll > 3 ? terminalScroll - 3 : 0;

@@ -7,6 +7,7 @@ void Editor::withExtraTerminalSession(const std::function<void()>& action) {
         std::swap(terminalOutput, extraTerminalSession.output);
         std::swap(terminalOutputColors, extraTerminalSession.outputColors);
         std::swap(terminalInput, extraTerminalSession.input);
+        std::swap(terminalFontSize, extraTerminalSession.fontSize);
         std::swap(terminalScroll, extraTerminalSession.scroll);
         std::swap(terminalSelectionActive, extraTerminalSession.selectionActive);
         std::swap(draggingTerminalSelection, extraTerminalSession.draggingSelection);

@@ -23,6 +23,8 @@ Editor::~Editor() {
         glXMakeCurrent(display, None, nullptr);
         if (atlas) glDeleteTextures(1, &atlas);
         if (uiAtlas) glDeleteTextures(1, &uiAtlas);
+            for (auto& entry : terminalFontCaches)
+                if (entry.second.atlas) glDeleteTextures(1, &entry.second.atlas);
         glXDestroyContext(display, context);
     }
 #endif

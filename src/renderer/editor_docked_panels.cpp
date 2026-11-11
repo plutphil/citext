@@ -71,9 +71,14 @@ void Editor::drawDockedPanels() {
              drawingExtraTerminalPanel && extraTerminalFocused ? 0.74f : 0.30f);
         drawText(drawingExtraTerminalPanel ? "TERMINAL 2" : "TERMINAL",
              float(left + scaleUi(10)), float(top + uiAscent + scaleUi(8)), fg[0], fg[1], fg[2]);
+          const int terminalSize = activeTerminalFontSize();
+          if (!ensureTerminalFontCache(terminalSize)) return;
+          const Glyph* terminalGlyphs = terminalGlyphCache(terminalSize);
+          const int terminalAscent = terminalFontAscent(terminalSize);
+          const int terminalLineHeight = terminalFontLineHeight(terminalSize);
         int outputTop = terminalOutputTop();
         int outputBottom = terminalOutputBottom();
-        int rowHeight = std::max(1, uiLineHeight + scaleUi(3));
+          int rowHeight = std::max(1, terminalLineHeight + scaleUi(3));
         int visible = std::max(0, (outputBottom - outputTop) / rowHeight);
         size_t outputSize = terminalLineCount();
         size_t end = outputSize - std::min(terminalScroll, outputSize);
@@ -110,16 +115,18 @@ void Editor::drawDockedPanels() {
                     int selectionX = left + scaleUi(12);
                     for (size_t column = 0; column < firstColumn; ++column) {
                         unsigned char character = static_cast<unsigned char>(line[column]);
-                        if (character >= 32) selectionX += uiGlyphs[std::min<int>(character, 127)].advance;
+                        if (character >= 32) selectionX += terminalGlyphs[std::min<int>(character, 127)].advance;
                     }
                     int selectionWidth = 0;
                     for (size_t column = firstColumn; column < lastColumn; ++column) {
                         unsigned char character = static_cast<unsigned char>(line[column]);
-                        if (character >= 32) selectionWidth += uiGlyphs[std::min<int>(character, 127)].advance;
+                        if (character >= 32) selectionWidth += terminalGlyphs[std::min<int>(character, 127)].advance;
                     }
+                    selectionWidth = std::min(selectionWidth,
+                        std::max(0, left + panelWidth - scrollbarWidthPx() - selectionX));
                     if (selectionWidth > 0)
                         drawRect(float(selectionX), float(outputTop + row * rowHeight), float(selectionWidth),
-                                 float(uiLineHeight), 0.22f, 0.36f, 0.43f);
+                                 float(terminalLineHeight), 0.22f, 0.36f, 0.43f);
                 }
             }
             static constexpr unsigned char basicColors[16][3] = {
@@ -153,8 +160,8 @@ void Editor::drawDockedPanels() {
                 for (size_t column = 0; column < screenLine.size(); ++column) {
                     if (screenLine[column] <= 32) continue;
                     const auto rgb = colorFor((*colors)[column]);
-                    drawTerminalGlyph(screenLine[column], textX + int(column) * std::max(1, uiGlyphs['W'].advance),
-                        outputTop + row * rowHeight + uiAscent, rgb[0], rgb[1], rgb[2]);
+                    drawTerminalGlyph(screenLine[column], textX + int(column) * std::max(1, terminalGlyphs['W'].advance),
+                        outputTop + row * rowHeight + terminalAscent, rgb[0], rgb[1], rgb[2]);
                 }
                 continue;
             }
@@ -167,10 +174,10 @@ void Editor::drawDockedPanels() {
                        (!colors || runEnd >= colors->size() || (*colors)[runEnd] == color)) ++runEnd;
                 std::string run = line.substr(textColumn, runEnd - textColumn);
                 const auto rgb = colorFor(color);
-                drawText(run, float(textX), float(outputTop + row * rowHeight + uiAscent), rgb[0], rgb[1], rgb[2]);
+                drawTerminalText(run, float(textX), float(outputTop + row * rowHeight + terminalAscent), rgb[0], rgb[1], rgb[2]);
                 for (size_t column = textColumn; column < runEnd; ++column) {
                     unsigned char character = static_cast<unsigned char>(line[column]);
-                    if (character >= 32) textX += uiGlyphs[std::min<int>(character, 127)].advance;
+                    if (character >= 32) textX += terminalGlyphs[std::min<int>(character, 127)].advance;
                 }
                 textColumn = runEnd;
             }
@@ -179,21 +186,21 @@ void Editor::drawDockedPanels() {
                 lineIndex == terminalOutput.size()) {
                 int cursorX = left + scaleUi(12);
                 for (unsigned char character : terminalCurrentLine)
-                    if (character >= 32) cursorX += uiGlyphs[std::min<int>(character, 127)].advance;
+                    if (character >= 32) cursorX += terminalGlyphs[std::min<int>(character, 127)].advance;
                 cursorX = std::min(cursorX, left + panelWidth - scaleUi(4));
-                int cursorY = outputTop + row * rowHeight + (rowHeight - uiLineHeight) / 2;
-                drawRect(float(cursorX), float(cursorY), float(scaleUi(2)), float(uiLineHeight),
+                int cursorY = outputTop + row * rowHeight + (rowHeight - terminalLineHeight) / 2;
+                drawRect(float(cursorX), float(cursorY), float(scaleUi(2)), float(terminalLineHeight),
                          0.76f, 0.83f, 0.88f);
             }
 #endif
         }
 #ifndef _WIN32
     if (terminalScreenMode && terminalFocused) {
-        int cursorX = left + scaleUi(12) + int(terminalCursorColumn) * std::max(1, uiGlyphs['W'].advance);
+        int cursorX = left + scaleUi(12) + int(terminalCursorColumn) * std::max(1, terminalGlyphs['W'].advance);
         cursorX = std::min(cursorX, left + panelWidth - scaleUi(4));
-        int cursorY = outputTop + int(terminalCursorRow) * rowHeight + (rowHeight - uiLineHeight) / 2;
+        int cursorY = outputTop + int(terminalCursorRow) * rowHeight + (rowHeight - terminalLineHeight) / 2;
         if (terminalCursorVisible && caretVisible)
-        drawRect(float(cursorX), float(cursorY), float(scaleUi(2)), float(uiLineHeight),
+        drawRect(float(cursorX), float(cursorY), float(scaleUi(2)), float(terminalLineHeight),
              0.76f, 0.83f, 0.88f);
     }
     if (!terminalScreenMode && maxTerminalScroll() > 0) {

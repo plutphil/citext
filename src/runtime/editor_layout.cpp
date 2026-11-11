@@ -81,21 +81,21 @@ int Editor::terminalOutputBottom() const { return explorerContentBottom() - scal
 int Editor::terminalColumns() const {
     int paneWidth = extraTerminalSessionActive ? extraTerminalWidthPx() : editorContentRight() - editorContentLeft();
     return std::clamp((paneWidth - scrollbarWidthPx() - scaleUi(24)) /
-        std::max(1, uiGlyphs['W'].advance), 1, 500);
+        std::max(1, terminalGlyphCache(activeTerminalFontSize())['W'].advance), 1, 500);
 }
 
 int Editor::terminalVisibleRows() const {
-    int rowHeight = std::max(1, uiLineHeight + scaleUi(3));
+    int rowHeight = std::max(1, terminalFontLineHeight(activeTerminalFontSize()) + scaleUi(3));
     return std::max(0, (terminalOutputBottom() - terminalOutputTop()) / rowHeight);
 }
 int Editor::extraTerminalVisibleRows() const {
-    int rowHeight = std::max(1, uiLineHeight + scaleUi(3));
+    int rowHeight = std::max(1, terminalFontLineHeight(terminalFontSizeFor(extraTerminalSession.fontSize)) + scaleUi(3));
     int top = menuBarHeight() + scaleUi(32);
     return std::max(0, (terminalOutputBottom() - top) / rowHeight);
 }
 int Editor::extraTerminalColumns() const {
     return std::clamp((extraTerminalWidthPx() - scrollbarWidthPx() - scaleUi(24)) /
-        std::max(1, uiGlyphs['W'].advance), 1, 500);
+        std::max(1, terminalGlyphCache(terminalFontSizeFor(extraTerminalSession.fontSize))['W'].advance), 1, 500);
 }
 size_t Editor::maxExtraTerminalScroll() const {
 #ifndef _WIN32

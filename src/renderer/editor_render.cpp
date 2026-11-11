@@ -313,6 +313,51 @@ void Editor::drawText(const std::string& text, float x, float baseline, float r,
     }
 }
 
+void Editor::drawTerminalText(const std::string& text, float x, float baseline, float r, float g, float b) {
+    const int pixelSize = activeTerminalFontSize();
+    if (!ensureTerminalFontCache(pixelSize)) return;
+    const Glyph* glyphs = terminalGlyphCache(pixelSize);
+    const int panelLeft = drawingExtraTerminalPanel ? editorContentRight() : editorContentLeft();
+    const int panelWidth = drawingExtraTerminalPanel ? extraTerminalWidthPx()
+        : std::max(1, editorContentRight() - panelLeft);
+    const int clipLeft = panelLeft;
+    const int clipRight = std::max(clipLeft, panelLeft + panelWidth - scrollbarWidthPx());
+#if EDITOR_ENABLE_OPENGL
+    if (rendererBackend() == RendererBackend::OpenGL) {
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(clipLeft, height - terminalOutputBottom(), clipRight - clipLeft,
+                  terminalOutputBottom() - terminalOutputTop());
+        glBindTexture(GL_TEXTURE_2D, terminalAtlasForSize(pixelSize));
+        glColor3f(r, g, b);
+        int penX = int(std::lround(x));
+        int baselineY = int(std::lround(baseline));
+        for (unsigned char ch : text) {
+            if (ch < 32) continue;
+            const Glyph& glyph = glyphs[std::min<int>(ch, 127)];
+            int x0 = penX + glyph.left, y0 = baselineY - glyph.top;
+            int x1 = x0 + glyph.width, y1 = y0 + glyph.height;
+            glBegin(GL_QUADS);
+            glTexCoord2f(glyph.u0, glyph.v0); glVertex2i(x0, y0);
+            glTexCoord2f(glyph.u1, glyph.v0); glVertex2i(x1, y0);
+            glTexCoord2f(glyph.u1, glyph.v1); glVertex2i(x1, y1);
+            glTexCoord2f(glyph.u0, glyph.v1); glVertex2i(x0, y1);
+            glEnd();
+            penX += glyph.advance;
+        }
+        glDisable(GL_SCISSOR_TEST);
+        return;
+    }
+#endif
+    int penX = int(std::lround(x));
+    int baselineY = int(std::lround(baseline));
+    for (unsigned char ch : text) {
+        if (ch < 32) continue;
+        const Glyph& glyph = glyphs[std::min<int>(ch, 127)];
+        drawSoftwareGlyph(glyph, penX + glyph.left, baselineY - glyph.top, r, g, b, clipLeft, clipRight);
+        penX += glyph.advance;
+    }
+}
+
 bool Editor::redrawSoftwareLine(size_t row) {
     if (!softwarePixels || row < scroll || row >= scroll + size_t(visibleRows()) || mode != Mode::Normal || menuOpen >= 0)
         return false;

@@ -70,6 +70,8 @@ void Editor::loadPreferences(bool backendExplicit, bool restoreLastFile) {
             else if (key == "highlight_line") highlightLine = std::stoi(value) != 0;
             else if (key == "ui_zoom") uiZoomPercent = std::clamp(std::stoi(value), 50, 200);
             else if (key == "ui_font_size") uiFontSize = std::clamp(std::stoi(value), 8, 48);
+            else if (key == "terminal_font_size") terminalFontSize = std::clamp(std::stoi(value), 8, 48);
+            else if (key == "extra_terminal_font_size") extraTerminalSession.fontSize = std::clamp(std::stoi(value), 8, 48);
             else if (key == "caret_width") caretWidth = std::clamp(std::stoi(value), 1, 12);
             else if (key == "scrollbar_width") scrollbarWidth = std::clamp(std::stoi(value), 16, 32);
             else if (key == "text_padding") textPadding = std::clamp(std::stoi(value), 0, 16);
@@ -118,12 +120,16 @@ void Editor::savePreferences() const {
     if (error) return;
     std::ofstream output(path, std::ios::trunc);
     if (!output) return;
+    const int primaryTerminalFontSize = extraTerminalSessionActive ? extraTerminalSession.fontSize : terminalFontSize;
+    const int extraFontSize = extraTerminalSessionActive ? terminalFontSize : extraTerminalSession.fontSize;
     output << "font_size=" << fontSize << '\n'
            << "tab_width=" << tabWidth << '\n'
            << "blink_enabled=" << int(blinkEnabled) << '\n'
            << "highlight_line=" << int(highlightLine) << '\n'
            << "ui_zoom=" << uiZoomPercent << '\n'
            << "ui_font_size=" << uiFontSize << '\n'
+           << "terminal_font_size=" << primaryTerminalFontSize << '\n'
+           << "extra_terminal_font_size=" << extraFontSize << '\n'
            << "caret_width=" << caretWidth << '\n'
            << "scrollbar_width=" << scrollbarWidth << '\n'
            << "text_padding=" << textPadding << '\n'
@@ -142,6 +148,8 @@ bool Editor::initializeWindow() {
     windowInitDuration = elapsed(initStart);
     windowShownAt = Clock::now();
 #ifndef _WIN32
+    ensureTerminalFontCache(terminalFontSize);
+    if (threeColumnLayout) ensureTerminalFontCache(extraTerminalSession.fontSize);
     if (terminalVisible && !startTerminalShell()) terminalOutput.emplace_back("Unable to start Bash");
     if (threeColumnLayout && !startExtraTerminalShell()) extraTerminalSession.output.emplace_back("Unable to start Bash");
 #endif
