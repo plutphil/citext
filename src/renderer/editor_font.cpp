@@ -6,6 +6,23 @@
 #include <cstdio>
 #include <cstring>
 
+namespace {
+
+void buildVisibleGlyphData(Glyph& glyph) {
+    glyph.visibleRuns.clear();
+    for (int y = 0; y < glyph.height; ++y) {
+        int x = 0;
+        while (x < glyph.width) {
+            while (x < glyph.width && glyph.coverage[size_t(y) * glyph.width + x] == 0) ++x;
+            const int start = x;
+            while (x < glyph.width && glyph.coverage[size_t(y) * glyph.width + x] != 0) ++x;
+            if (start < x) glyph.visibleRuns.push_back({uint16_t(y), uint16_t(start), uint16_t(x)});
+        }
+    }
+}
+
+}
+
 bool Editor::buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int* outAscent, int* outLineHeight) {
     FT_Library library = nullptr;
     FT_Face face = nullptr;
@@ -76,6 +93,7 @@ bool Editor::buildGlyphCache(int pixelSize, Glyph* glyphCache, bool uiFont, int*
             const unsigned char* src = coverage;
             std::memcpy(&pixels[size_t(cellY + y) * atlasWidth + cellX], src, glyph.width);
         }
+        buildVisibleGlyphData(glyph);
         glyph.u0 = float(cellX) / atlasWidth;
         glyph.v0 = float(cellY) / atlasHeight;
         glyph.u1 = float(cellX + glyph.width) / atlasWidth;
@@ -128,6 +146,7 @@ void Editor::drawTerminalGlyph(char32_t character, int x, int baseline, float re
                     for (int row = 0; row < loaded.height; ++row)
                         std::memcpy(loaded.coverage.data() + size_t(row) * loaded.width,
                             slot->bitmap.buffer + row * slot->bitmap.pitch, loaded.width);
+                    buildVisibleGlyphData(loaded);
                 }
                 if (face) FT_Done_Face(face);
                 FT_Done_FreeType(library);

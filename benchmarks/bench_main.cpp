@@ -14,6 +14,8 @@
 
 #include "common.h"
 
+int runGlyphCacheBenchmark(int argc, char** argv);
+
 std::unique_ptr<AppWindow> makeSdlWindow(bool accel);
 std::unique_ptr<AppWindow> makeGlfwWindow();
 std::unique_ptr<AppWindow> makeX11Window();
@@ -97,6 +99,7 @@ static int runChild(const std::string& wname, const std::string& tname, int fram
 
 int main(int argc, char** argv) {
     const char* defFont = "/usr/share/fonts/TTF/DejaVuSansMono.ttf";
+    if (argc > 1 && !strcmp(argv[1], "glyph-cache")) return runGlyphCacheBenchmark(argc, argv);
     if (argc >= 7 && !strcmp(argv[1], "child"))
         return runChild(argv[2], argv[3], atoi(argv[4]), argv[5], atoi(argv[6]));
 

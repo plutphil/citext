@@ -16,21 +16,27 @@ void Editor::endSoftwareFrame() {
 void Editor::drawSoftwareGlyph(const Glyph& glyph, int x, int y, float r, float g, float b,
                                int clipLeft, int clipRight) {
     if (clipRight < 0) clipRight = width;
-    for (int glyphY = 0; glyphY < glyph.height; ++glyphY) {
-        int targetY = y + glyphY;
-        if (targetY < 0 || targetY >= height) continue;
-        for (int glyphX = 0; glyphX < glyph.width; ++glyphX) {
-            int targetX = x + glyphX;
-            if (targetX < std::max(0, clipLeft) || targetX >= std::min(width, clipRight)) continue;
-            unsigned char alpha = glyph.coverage[size_t(glyphY) * glyph.width + glyphX];
-            if (!alpha) continue;
-            size_t index = size_t(targetY) * width + targetX;
-            unsigned int background = softwarePixels[index];
+    const int startX = std::max(0, clipLeft - x);
+    const int endX = std::min({glyph.width, width - x, clipRight - x});
+    const int startY = std::max(0, -y);
+    const int endY = std::min(glyph.height, height - y);
+    if (startX >= endX || startY >= endY) return;
+    for (const GlyphRun& run : glyph.visibleRuns) {
+        if (run.y < startY || run.y >= endY) continue;
+        const int runStart = std::max<int>(run.xStart, startX);
+        const int runEnd = std::min<int>(run.xEnd, endX);
+        if (runStart >= runEnd) continue;
+        const int targetY = y + run.y;
+        unsigned int* destination = softwarePixels + size_t(targetY) * width + x + runStart;
+        const unsigned char* coverage = glyph.coverage.data() + size_t(run.y) * glyph.width;
+        for (int glyphX = runStart; glyphX < runEnd; ++glyphX) {
+            const unsigned char alpha = coverage[glyphX];
+            unsigned int background = destination[glyphX - runStart];
             float opacity = float(alpha) / 255.f;
             int red = int((background >> 16 & 0xffu) * (1.f - opacity) + r * 255.f * opacity);
             int green = int((background >> 8 & 0xffu) * (1.f - opacity) + g * 255.f * opacity);
             int blue = int((background & 0xffu) * (1.f - opacity) + b * 255.f * opacity);
-            softwarePixels[index] = (unsigned(red) << 16) | (unsigned(green) << 8) | unsigned(blue);
+            destination[glyphX - runStart] = (unsigned(red) << 16) | (unsigned(green) << 8) | unsigned(blue);
         }
     }
 }
@@ -42,18 +48,22 @@ void Editor::fillSoftwareRect(int x, int y, int w, int h, float r, float g, floa
     unsigned int green = unsigned(std::clamp(g, 0.f, 1.f) * 255.f);
     unsigned int blue = unsigned(std::clamp(b, 0.f, 1.f) * 255.f);
     unsigned int foreground = (red << 16) | (green << 8) | blue;
+    if (left >= right || top >= bottom) return;
+    if (alpha >= 1.f) {
+        for (int row = top; row < bottom; ++row)
+            std::fill_n(softwarePixels + size_t(row) * width + left, right - left, foreground);
+        return;
+    }
+    float opacity = std::clamp(alpha, 0.f, 1.f);
+    float inverseOpacity = 1.f - opacity;
     for (int row = top; row < bottom; ++row) {
         for (int column = left; column < right; ++column) {
             size_t index = size_t(row) * width + column;
-            if (alpha >= 1.f) softwarePixels[index] = foreground;
-            else {
-                unsigned int background = softwarePixels[index];
-                float opacity = std::clamp(alpha, 0.f, 1.f);
-                int outRed = int((background >> 16 & 0xffu) * (1.f - opacity) + red * opacity);
-                int outGreen = int((background >> 8 & 0xffu) * (1.f - opacity) + green * opacity);
-                int outBlue = int((background & 0xffu) * (1.f - opacity) + blue * opacity);
-                softwarePixels[index] = (unsigned(outRed) << 16) | (unsigned(outGreen) << 8) | unsigned(outBlue);
-            }
+            unsigned int background = softwarePixels[index];
+            int outRed = int((background >> 16 & 0xffu) * inverseOpacity + red * opacity);
+            int outGreen = int((background >> 8 & 0xffu) * inverseOpacity + green * opacity);
+            int outBlue = int((background & 0xffu) * inverseOpacity + blue * opacity);
+            softwarePixels[index] = (unsigned(outRed) << 16) | (unsigned(outGreen) << 8) | unsigned(outBlue);
         }
     }
 }
