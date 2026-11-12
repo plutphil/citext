@@ -11,6 +11,12 @@ bool Editor::handleKey(const EditorKeyEvent& event) {
     bool control = event.control;
     bool shift = event.shift;
     bool alt = event.alt;
+    if (!alt && ((key == EditorKey::F3 && !control && !shift) ||
+                 (control && shift && key == static_cast<EditorKey>('P'))) &&
+        (mode == Mode::Normal || mode == Mode::CommandPalette)) {
+        openCommandPalette();
+        return true;
+    }
     if (mode != Mode::Normal) return handleModalKey(key, event.text);
     if (extraTerminalFocused) return handleExtraTerminalKey(event);
     if (terminalFocused) return handleTerminalKey(event);

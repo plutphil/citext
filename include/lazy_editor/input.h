@@ -18,7 +18,8 @@ enum class EditorKey : unsigned int {
     Delete,
     Add,
     Subtract,
-    Numpad0
+    Numpad0,
+    F3
 };
 
 struct EditorKeyEvent {

@@ -21,6 +21,7 @@ public:
 
     bool initializeWindow();
     int run();
+    bool restartRequested() const;
     int runBenchmark(int frames, const char* screenshotPath = nullptr);
 
 private:

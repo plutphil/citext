@@ -26,6 +26,10 @@ int Editor::run() {
     return impl_->editor.run();
 }
 
+bool Editor::restartRequested() const {
+    return impl_->editor.restartRequested();
+}
+
 int Editor::runBenchmark(int frames, const char* screenshotPath) {
     return impl_->editor.runBenchmark(frames, screenshotPath);
 }

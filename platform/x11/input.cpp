@@ -21,6 +21,7 @@ EditorKey editorKeyFromNative(unsigned long nativeKey) {
         case XK_KP_Add: return EditorKey::Add;
         case XK_KP_Subtract: return EditorKey::Subtract;
         case XK_KP_0: return EditorKey::Numpad0;
+        case XK_F3: return EditorKey::F3;
         default:
             if (key >= XK_a && key <= XK_z) key -= XK_a - 'A';
             return key >= 0x20 && key <= 0x7e ? static_cast<EditorKey>(key) : EditorKey::Unknown;

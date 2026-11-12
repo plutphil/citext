@@ -71,6 +71,54 @@ void Editor::drawModal() {
         return w;
     };
     auto baselineIn = [&](int top, int h) { return float(top) + float(h - uiLineHeight) / 2.f + uiAscent; };
+    if (mode == Mode::CommandPalette || mode == Mode::RestartConfirm) {
+        auto layout = commandPaletteLayout();
+        int left = layout.left, top = layout.top, panelWidth = layout.width;
+        int panelHeight = mode == Mode::RestartConfirm ? scaleUi(144) :
+                          scaleUi(92) + layout.rows * layout.rowHeight;
+        auto clipped = [&](std::string value) {
+            while (!value.empty() && textWidth(value) > float(panelWidth - scaleUi(32))) value.pop_back();
+            return value;
+        };
+        drawRect(float(left), float(top), float(panelWidth), float(panelHeight), 0.12f, 0.13f, 0.16f);
+        if (mode == Mode::RestartConfirm) {
+            drawText("Restart program?", float(left + scaleUi(16)), baselineIn(top, scaleUi(40)), fg[0], fg[1], fg[2]);
+            drawText(clipped("Unsaved changes will be lost. Terminal sessions will close."),
+                     float(left + scaleUi(16)), baselineIn(top + scaleUi(40), scaleUi(28)), 1.f, 0.65f, 0.5f);
+            drawText("Enter to restart, Esc to cancel", float(left + scaleUi(16)),
+                     baselineIn(top + scaleUi(68), scaleUi(28)), fg[0], fg[1], fg[2]);
+            for (int i = 0; i < 2; ++i) {
+                int buttonLeft = left + panelWidth - scaleUi(i == 0 ? 220 : 110);
+                drawRect(float(buttonLeft), float(top + scaleUi(100)), float(scaleUi(100)), float(scaleUi(32)),
+                         0.24f, 0.29f, 0.35f);
+                drawText(i == 0 ? "Cancel" : "Restart", float(buttonLeft + scaleUi(12)),
+                         baselineIn(top + scaleUi(100), scaleUi(32)), fg[0], fg[1], fg[2]);
+            }
+            return;
+        }
+        drawText("Commands (F3 / Ctrl+Shift+P)", float(left + scaleUi(16)),
+                 baselineIn(top, scaleUi(36)), fg[0], fg[1], fg[2]);
+        drawRect(float(left + scaleUi(12)), float(top + scaleUi(40)), float(panelWidth - scaleUi(24)),
+                 float(scaleUi(32)), 0.05f, 0.06f, 0.08f);
+        std::string shown = commandQuery;
+        while (!shown.empty() && textWidth(shown) > float(panelWidth - scaleUi(40))) shown.erase(0, 1);
+        drawText(shown.empty() ? "Type to filter commands..." : shown, float(left + scaleUi(16)),
+                 baselineIn(top + scaleUi(40), scaleUi(32)), 0.72f, 0.76f, 0.81f);
+        auto matches = matchingCommands();
+        int listTop = top + scaleUi(80);
+        if (matches.empty())
+            drawText("No matching commands", float(left + scaleUi(16)),
+                     baselineIn(listTop, layout.rowHeight), 0.72f, 0.76f, 0.81f);
+        for (size_t index = commandScroll; index < matches.size() && index < commandScroll + size_t(layout.rows); ++index) {
+            int rowTop = listTop + int(index - commandScroll) * layout.rowHeight;
+            if (index == commandSelected)
+                drawRect(float(left + scaleUi(4)), float(rowTop), float(panelWidth - scaleUi(8)),
+                         float(layout.rowHeight), 0.24f, 0.29f, 0.35f);
+            drawText(clipped(commands[matches[index]].label), float(left + scaleUi(16)),
+                     baselineIn(rowTop, layout.rowHeight), fg[0], fg[1], fg[2]);
+        }
+        return;
+    }
     if (mode == Mode::FileDialog) {
         int left = fileDialogLeft(), top = fileDialogTop(), dialogWidth = fileDialogWidth(), dialogHeight = fileDialogHeight();
         int sidebar = std::min(scaleUi(170), dialogWidth / 3), rowHeight = scaleUi(28);

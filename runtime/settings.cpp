@@ -69,6 +69,33 @@ bool Editor::handleModalKey(EditorKey key, const std::string& text) {
         mode = Mode::Normal;
         return true;
     }
+    if (mode == Mode::RestartConfirm) {
+        if (key == EditorKey::Enter) confirmRestart();
+        return true;
+    }
+    if (mode == Mode::CommandPalette) {
+        auto matches = matchingCommands();
+        if (key == EditorKey::Enter) {
+            if (commandSelected < matches.size()) executeCommand(commands[matches[commandSelected]].command);
+            return true;
+        }
+        if (key == EditorKey::Up && !matches.empty()) {
+            commandSelected = commandSelected == 0 ? matches.size() - 1 : commandSelected - 1;
+        } else if (key == EditorKey::Down && !matches.empty()) {
+            commandSelected = (commandSelected + 1) % matches.size();
+        } else if (key == EditorKey::Backspace) {
+            if (!commandQuery.empty()) commandQuery.pop_back();
+            commandSelected = commandScroll = 0;
+        } else if (!text.empty()) {
+            for (unsigned char ch : text)
+                if (ch >= 32 && ch < 127) commandQuery.push_back(char(ch));
+            commandSelected = commandScroll = 0;
+        }
+        size_t rows = size_t(commandPaletteLayout().rows);
+        if (commandSelected < commandScroll) commandScroll = commandSelected;
+        if (commandSelected >= commandScroll + rows) commandScroll = commandSelected - rows + 1;
+        return true;
+    }
     if (mode == Mode::FileDialog) {
         if (fileDialogSave && key == EditorKey::Backspace) {
             if (!fileDialogName.empty()) fileDialogName.pop_back();
@@ -147,6 +174,39 @@ void Editor::adjustSetting(int row, int delta) {
 }
 
 void Editor::handleModalClick(const EditorPointerEvent& event) {
+    if (mode == Mode::CommandPalette || mode == Mode::RestartConfirm) {
+        auto layout = commandPaletteLayout();
+        int listTop = layout.top + scaleUi(80);
+        bool insideX = event.x >= layout.left && event.x < layout.left + layout.width;
+        if (mode == Mode::RestartConfirm) {
+            if (event.button == 1 && insideX && event.y >= layout.top + scaleUi(100) &&
+                event.y < layout.top + scaleUi(132)) {
+                if (event.x >= layout.left + layout.width - scaleUi(110)) confirmRestart();
+                else if (event.x >= layout.left + layout.width - scaleUi(220)) mode = Mode::Normal;
+            }
+            dirty = true;
+            return;
+        }
+        auto matches = matchingCommands();
+        size_t rows = size_t(layout.rows);
+        size_t maximum = matches.size() > rows ? matches.size() - rows : 0;
+        if (insideX && event.y >= listTop && event.y < listTop + layout.rows * layout.rowHeight &&
+            (event.button == 4 || event.button == 5)) {
+            if (event.button == 4 && commandScroll > 0) --commandScroll;
+            else if (event.button == 5 && commandScroll < maximum) ++commandScroll;
+            commandSelected = std::clamp(commandSelected, commandScroll, commandScroll + rows - 1);
+        } else if (event.button == 1) {
+            if (!insideX || event.y < layout.top ||
+                event.y >= listTop + layout.rows * layout.rowHeight + scaleUi(12)) {
+                mode = Mode::Normal;
+            } else if (event.y >= listTop && event.y < listTop + layout.rows * layout.rowHeight) {
+                size_t index = commandScroll + size_t((event.y - listTop) / layout.rowHeight);
+                if (index < matches.size()) executeCommand(commands[matches[index]].command);
+            }
+        }
+        dirty = true;
+        return;
+    }
     if (mode == Mode::FileDialog) {
         int left = fileDialogLeft(), top = fileDialogTop(), dialogWidth = fileDialogWidth(), dialogHeight = fileDialogHeight();
         int sidebar = std::min(scaleUi(170), dialogWidth / 3);

@@ -51,6 +51,7 @@ public:
     bool initializeWindow();
     void updateWindowTitle();
     int run();
+    bool restartRequested() const { return restartPending; }
     int runBenchmark(int frames, const char* screenshotPath);
 
 private:
@@ -228,6 +229,34 @@ private:
 #endif
 
     bool handleKey(const EditorKeyEvent& event);
+    enum class Command {
+        OpenFile, Save, SaveAs, OpenFolder, Settings, Quit,
+        ZoomIn, ZoomOut, ResetZoom, UiZoomIn, UiZoomOut, ResetUiZoom,
+        LineNumbers, LineWrap, Explorer, Terminal, ExplorerOnRight, Restart
+    };
+    struct CommandItem {
+        const char* label;
+        Command command;
+    };
+    inline static constexpr CommandItem commands[] = {
+        {"Open file", Command::OpenFile}, {"Save", Command::Save},
+        {"Save As...", Command::SaveAs}, {"Open Folder...", Command::OpenFolder},
+        {"Settings", Command::Settings}, {"Quit", Command::Quit},
+        {"Zoom in", Command::ZoomIn}, {"Zoom out", Command::ZoomOut},
+        {"Reset zoom", Command::ResetZoom}, {"UI zoom in", Command::UiZoomIn},
+        {"UI zoom out", Command::UiZoomOut}, {"Reset UI zoom", Command::ResetUiZoom},
+        {"Toggle line numbers", Command::LineNumbers}, {"Toggle line wrap", Command::LineWrap},
+        {"Toggle file explorer", Command::Explorer}, {"Toggle terminal", Command::Terminal},
+        {"Toggle explorer on right", Command::ExplorerOnRight}, {"Restart", Command::Restart}
+    };
+    struct CommandPaletteLayout {
+        int left, top, width, rowHeight, rows;
+    };
+    void openCommandPalette();
+    std::vector<size_t> matchingCommands() const;
+    CommandPaletteLayout commandPaletteLayout() const;
+    void executeCommand(Command command);
+    void confirmRestart();
     void changeFontSize(int requested);
     void changeUiZoom(int requested);
     void changeUiFontSize(int requested);
@@ -434,6 +463,7 @@ private:
     int extraTerminalWidth = 0;
     int explorerScrollbarGrabOffset = 0;
     bool running = true, pointerOverEditorArea = false;
+    bool restartPending = false;
     PointerCursor activePointerCursor = PointerCursor::Arrow;
     bool explorerVisible = true, explorerOnRight = false, terminalVisible = true;
     bool terminalFocused = false, extraTerminalFocused = false;
@@ -459,7 +489,9 @@ private:
 #endif
     int partialRedrawLine = -1;
     bool firstPaintLogged = false, caretVisible = true;
-    enum class Mode { Normal, Open, Settings, OpenFolder, FileDialog } mode = Mode::Normal;
+    enum class Mode { Normal, Open, Settings, OpenFolder, FileDialog, CommandPalette, RestartConfirm } mode = Mode::Normal;
+    std::string commandQuery;
+    size_t commandSelected = 0, commandScroll = 0;
     std::string promptText, promptError;
     int settingsRow = 0, tabWidth = 4;
     bool threeColumnLayout = false;

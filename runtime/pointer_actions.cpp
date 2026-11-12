@@ -225,37 +225,9 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
         int row = (event.y - barHeight) / menuItemHeightPx();
         if (event.x >= menuX && event.x < menuX + menuWidthPx() && row >= 0) {
             if (menuOpen == 0) {
-                if (row == 0) openFile();
-                if (row == 1) saveFile();
-                if (row == 2) saveAs();
-                if (row == 3) openFolder();
-                if (row == 4) mode = Mode::Settings;
-                if (row == 5) running = false;
-            } else {
-                if (row == 0) changeFontSize(fontSize + 2);
-                if (row == 1) changeFontSize(fontSize - 2);
-                if (row == 2) changeFontSize(kDefaultFontSize);
-                if (row == 3) changeUiZoom(uiZoomPercent + 10);
-                if (row == 4) changeUiZoom(uiZoomPercent - 10);
-                if (row == 5) changeUiZoom(100);
-                if (row == 6) {
-                    lineNumbers = !lineNumbers;
-                    horizontalScroll = std::min(horizontalScroll, maxHorizontalScroll());
-                    ensureCaretHorizontallyVisible();
-                }
-                if (row == 7) {
-                    lineWrap = !lineWrap;
-                    scroll = visualRowForPosition(cursorLine, cursorColumn);
-                    ensureCaretVerticallyVisible();
-                    ensureCaretHorizontallyVisible();
-                }
-                if (row == 8) explorerVisible = !explorerVisible;
-                if (row == 9) terminalVisible = !terminalVisible;
-                if (row == 10) {
-                    explorerOnRight = !explorerOnRight;
-                    horizontalScroll = std::min(horizontalScroll, maxHorizontalScroll());
-                    resizeTerminal();
-                }
+                if (row < 6) executeCommand(commands[row].command);
+            } else if (row < 11) {
+                executeCommand(commands[row + 6].command);
             }
         }
         menuOpen = -1;

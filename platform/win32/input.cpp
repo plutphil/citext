@@ -4,10 +4,8 @@ bool editorKeyEventFromNativeMessage(UINT message, WPARAM wParam, bool control, 
                                      EditorKeyEvent& event) {
     if (message != WM_KEYDOWN && message != WM_SYSKEYDOWN) return false;
 
-    unsigned int key = unsigned(wParam);
-    if (key >= 'a' && key <= 'z') key -= 'a' - 'A';
     event = {};
-    event.key = editorKeyFromNative(key);
+    event.key = editorKeyFromNative(wParam);
     event.control = control;
     event.shift = shift;
     event.alt = alt;
@@ -24,7 +22,7 @@ bool editorKeyEventFromNativeMessage(UINT message, WPARAM wParam, bool control, 
                       event.key == EditorKey::Home || event.key == EditorKey::Left ||
                       event.key == EditorKey::Up || event.key == EditorKey::Right ||
                       event.key == EditorKey::Down || event.key == EditorKey::End ||
-                      event.key == EditorKey::Delete;
+                      event.key == EditorKey::Delete || event.key == EditorKey::F3;
     return event.key != EditorKey::Unknown && (control || alt || specialKey);
 }
 
@@ -42,7 +40,6 @@ bool editorTextEventFromNativeMessage(UINT message, WPARAM wParam, bool control,
 
 EditorKey editorKeyFromNative(unsigned long nativeKey) {
     unsigned int key = unsigned(nativeKey);
-    if (key >= 'a' && key <= 'z') key -= 'a' - 'A';
     switch (key) {
         case VK_BACK: return EditorKey::Backspace;
         case VK_TAB: return EditorKey::Tab;
@@ -59,6 +56,7 @@ EditorKey editorKeyFromNative(unsigned long nativeKey) {
         case VK_ADD: return EditorKey::Add;
         case VK_SUBTRACT: return EditorKey::Subtract;
         case VK_NUMPAD0: return EditorKey::Numpad0;
+        case VK_F3: return EditorKey::F3;
         case VK_OEM_PLUS: return static_cast<EditorKey>('=');
         case VK_OEM_MINUS: return static_cast<EditorKey>('-');
         default:

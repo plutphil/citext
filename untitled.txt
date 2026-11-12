@@ -1,1 +1,1 @@
-
+add option command list open with f3 or ctrl+shift+p, add restart command to restart program

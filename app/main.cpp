@@ -4,6 +4,46 @@
 #include <cstdlib>
 #include <string>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <cwchar>
+#include <vector>
+#else
+#include <unistd.h>
+#endif
+
+static int restartProgram(char** argv) {
+#ifdef _WIN32
+    (void)argv;
+    std::vector<wchar_t> executable(32768);
+    DWORD length = GetModuleFileNameW(nullptr, executable.data(), DWORD(executable.size()));
+    if (length == 0 || length >= executable.size()) {
+        std::fprintf(stderr, "Could not locate executable for restart (Windows error %lu)\n", GetLastError());
+        return 1;
+    }
+    const wchar_t* original = GetCommandLineW();
+    std::vector<wchar_t> commandLine(original, original + std::wcslen(original) + 1);
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(executable.data(), commandLine.data(), nullptr, nullptr, FALSE, 0,
+                        nullptr, nullptr, &startup, &process)) {
+        std::fprintf(stderr, "Could not restart program (Windows error %lu)\n", GetLastError());
+        return 1;
+    }
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return 0;
+#else
+    execvp(argv[0], argv);
+    std::perror("Could not restart program");
+    return 1;
+#endif
+}
+
 int main(int argc, char** argv) {
     bool x11Only = false;
     bool fullscreen = false;
@@ -69,11 +109,15 @@ int main(int argc, char** argv) {
         return 2;
     }
 #endif
-    lazy_editor::Editor editor(path,
-                               x11Only ? RendererBackend::Software : RendererBackend::OpenGL,
-                               fullscreen, rendererExplicit, path == nullptr && !benchmark && !terminalMode,
-                               terminalMode);
-    if (benchmark) return editor.runBenchmark(frames, screenshotPath);
-    if (!editor.initializeWindow()) return 1;
-    return editor.run();
+    {
+        lazy_editor::Editor editor(path,
+                                   x11Only ? RendererBackend::Software : RendererBackend::OpenGL,
+                                   fullscreen, rendererExplicit, path == nullptr && !benchmark && !terminalMode,
+                                   terminalMode);
+        if (benchmark) return editor.runBenchmark(frames, screenshotPath);
+        if (!editor.initializeWindow()) return 1;
+        int result = editor.run();
+        if (result != 0 || !editor.restartRequested()) return result;
+    }
+    return restartProgram(argv);
 }

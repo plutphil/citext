@@ -10,6 +10,43 @@ static void require(bool condition, const char* message) {
 }
 
 struct EditorTestAccess {
+    static void verifyCommandPaletteShortcuts() {
+        Editor editor(nullptr, true, false);
+        editor.terminalFocused = true;
+        MSG message{};
+        message.message = WM_KEYDOWN;
+        message.wParam = VK_F3;
+        bool open = true;
+        require(editor.dispatchWin32InputMessage(message, false, false, false, open) &&
+                editor.mode == Editor::Mode::CommandPalette && open,
+            "native F3 should open the palette even with terminal focus");
+        message.wParam = VK_ESCAPE;
+        editor.dispatchWin32InputMessage(message, false, false, false, open);
+        require(editor.mode == Editor::Mode::Normal, "native Escape should close the palette");
+        editor.terminalFocused = false;
+        editor.extraTerminalFocused = true;
+        message.wParam = 'P';
+        require(editor.dispatchWin32InputMessage(message, true, true, false, open) &&
+                editor.mode == Editor::Mode::CommandPalette,
+            "native Ctrl+Shift+P should open the palette from the extra terminal");
+        message.message = WM_CHAR;
+        for (char character : std::string("restart")) {
+            message.wParam = character;
+            require(editor.dispatchWin32InputMessage(message, false, false, false, open),
+                "native character messages should filter commands");
+        }
+        require(editor.matchingCommands().size() == 1, "native typing should filter to Restart");
+        message.message = WM_KEYDOWN;
+        message.wParam = VK_RETURN;
+        editor.dispatchWin32InputMessage(message, false, false, false, open);
+        require(editor.mode == Editor::Mode::RestartConfirm && !editor.restartRequested() && open,
+            "native Enter should open restart confirmation without exiting");
+        message.wParam = VK_ESCAPE;
+        editor.dispatchWin32InputMessage(message, false, false, false, open);
+        require(editor.mode == Editor::Mode::Normal && !editor.restartRequested(),
+            "native Escape should cancel restart");
+    }
+
     static int injectSystemZoomKey() {
         Editor editor(nullptr, true, false);
         MSG message{};
@@ -138,6 +175,7 @@ struct EditorTestAccess {
 };
 
 int main() {
+    EditorTestAccess::verifyCommandPaletteShortcuts();
     require(EditorTestAccess::injectSystemZoomKey() == 110,
         "injected Ctrl+Alt+Plus should increase UI zoom on Windows");
 

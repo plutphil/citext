@@ -22,6 +22,85 @@ static void require(bool condition, const char* message) {
 }
 
 struct EditorTestAccess {
+    static void verifyCommandPalette() {
+        Editor editor(nullptr, true, false);
+        auto sendKey = [&](EditorKey key) {
+            EditorKeyEvent event{};
+            event.key = key;
+            return editor.handleKey(event);
+        };
+        editor.lines = {"unsaved work"};
+        const auto originalLines = editor.lines;
+        editor.menuOpen = 1;
+        editor.draggingSelection = true;
+        require(sendKey(EditorKey::F3), "F3 should be handled");
+        require(editor.mode == Editor::Mode::CommandPalette && editor.menuOpen == -1 && !editor.draggingSelection,
+            "F3 should open the command list and cancel menus and drags");
+        sendKey(EditorKey::Up);
+        require(editor.commandSelected == editor.matchingCommands().size() - 1 && editor.commandScroll > 0,
+            "Up should wrap to the last command and scroll it into view");
+        sendKey(EditorKey::Down);
+        require(editor.commandSelected == 0 && editor.commandScroll == 0,
+            "Down should wrap to the first command and scroll to the top");
+        editor.handleKey({EditorKey::Unknown, false, false, false, "not a command"});
+        require(editor.matchingCommands().empty(), "unmatched queries should produce an empty list");
+        sendKey(EditorKey::Enter);
+        require(editor.mode == Editor::Mode::CommandPalette && editor.running,
+            "Enter with no results must not execute a command");
+        sendKey(EditorKey::Backspace);
+        require(editor.commandQuery == "not a comman", "Backspace should edit the filter");
+        sendKey(EditorKey::Escape);
+        require(editor.mode == Editor::Mode::Normal && editor.lines == originalLines,
+            "Escape should close the palette without editing the document");
+
+        for (int focus = 0; focus < 3; ++focus) {
+            editor.terminalFocused = focus == 1;
+            editor.extraTerminalFocused = focus == 2;
+            editor.terminalInput = "pending terminal input";
+            editor.handleKey({static_cast<EditorKey>('P'), true, true, false, ""});
+            require(editor.mode == Editor::Mode::CommandPalette && editor.commandQuery.empty(),
+                "Ctrl+Shift+P should open a fresh command list from either terminal or the editor");
+            editor.handleKey({EditorKey::Unknown, false, false, false, "LINE NUM"});
+            require(editor.matchingCommands().size() == 1, "filtering should be case-insensitive");
+            bool previous = editor.lineNumbers;
+            sendKey(EditorKey::Enter);
+            require(editor.mode == Editor::Mode::Normal && editor.lineNumbers != previous,
+                "Enter should execute the selected command");
+            require(editor.lines == originalLines && editor.terminalInput == "pending terminal input",
+                "palette keys should not leak into the document or terminal");
+            sendKey(EditorKey::F3);
+            require(editor.mode == Editor::Mode::CommandPalette, "F3 should also work from either terminal");
+            sendKey(EditorKey::Escape);
+        }
+
+        editor.uiZoomPercent = 150;
+        sendKey(EditorKey::F3);
+        auto layout = editor.commandPaletteLayout();
+        editor.handleButtonPress({layout.left + editor.scaleUi(20),
+                                 layout.top + editor.scaleUi(80) + 1, 5});
+        require(editor.commandScroll == 1, "wheel scrolling should reveal more commands");
+        editor.handleKey({EditorKey::Unknown, false, false, false, "restart"});
+        require(editor.commandScroll == 0 && editor.matchingCommands().size() == 1,
+            "filtering should reset the scrolled list");
+        editor.softwarePixelStorage.assign(size_t(editor.width) * editor.height, 0u);
+        editor.softwarePixels = editor.softwarePixelStorage.data();
+        editor.drawModal();
+        editor.handleButtonPress({layout.left + editor.scaleUi(20),
+                                 layout.top + editor.scaleUi(80) + 1, 1});
+        require(editor.mode == Editor::Mode::RestartConfirm && !editor.restartRequested() && editor.running,
+            "clicking Restart should require confirmation before exiting");
+        editor.drawModal();
+        sendKey(EditorKey::Escape);
+        require(editor.mode == Editor::Mode::Normal && !editor.restartRequested() && editor.running,
+            "Escape should cancel restart");
+        sendKey(EditorKey::F3);
+        editor.handleKey({EditorKey::Unknown, false, false, false, "restart"});
+        sendKey(EditorKey::Enter);
+        sendKey(EditorKey::Enter);
+        require(editor.restartRequested() && !editor.running && editor.lines == originalLines,
+            "confirming restart should request orderly shutdown without saving or modifying the buffer");
+    }
+
     static void verifyTerminalPty() {
         Editor editor(nullptr, true, false);
         editor.uiGlyphs['W'].advance = 8;
@@ -507,6 +586,7 @@ int main() {
     EditorTestAccess::verifyExtraTerminalLayout();
     require(editorKeyFromNative(XK_Left) == EditorKey::Left, "X11 Left key should map to EditorKey::Left");
     require(editorKeyFromNative(XK_KP_Enter) == EditorKey::Enter, "X11 keypad Enter should map to EditorKey::Enter");
+    require(editorKeyFromNative(XK_F3) == EditorKey::F3, "X11 F3 should map to the command-list shortcut");
     require(editorKeyFromNative(XK_a) == static_cast<EditorKey>('A'), "X11 lowercase key should map to uppercase editor key");
 
     const auto x11SoftwareState = EditorTestAccess::replayDummyEvents(true);
@@ -546,6 +626,7 @@ int main() {
     }
     EditorTestAccess::roundTripPreferences(document);
     EditorTestAccess::verifyFileDialog(tempRoot, document);
+    EditorTestAccess::verifyCommandPalette();
     if (hadConfigHome) setenv("XDG_CONFIG_HOME", savedConfigHome.c_str(), 1);
     else unsetenv("XDG_CONFIG_HOME");
     std::filesystem::remove_all(tempRoot);
