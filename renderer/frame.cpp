@@ -91,13 +91,16 @@ bool Editor::renderIfDirty() {
 #endif
     }
     auto frameStart = Clock::now();
-    if (rendererBackend() == RendererBackend::Software && partialRedrawLine >= 0 &&
+    if (rendererBackend() == RendererBackend::Software && partialRedrawCaret && redrawSoftwareCaret()) {
+        partialRedrawLine = -1;
+    } else if (rendererBackend() == RendererBackend::Software && partialRedrawLine >= 0 &&
         redrawSoftwareLine(size_t(partialRedrawLine))) {
         partialRedrawLine = -1;
     } else {
         partialRedrawLine = -1;
         draw();
     }
+    partialRedrawCaret = false;
     lastFrameMs = elapsed(frameStart);
     dirty = false;
     return true;

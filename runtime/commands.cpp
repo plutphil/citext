@@ -12,6 +12,7 @@ void Editor::openCommandPalette() {
     cancelPointerDrag();
     dirty = true;
     partialRedrawLine = -1;
+    partialRedrawCaret = false;
 }
 
 std::vector<size_t> Editor::matchingCommands() const {
@@ -79,4 +80,5 @@ void Editor::executeCommand(Command command) {
     menuOpen = -1;
     dirty = true;
     partialRedrawLine = -1;
+    partialRedrawCaret = false;
 }

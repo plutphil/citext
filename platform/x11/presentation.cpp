@@ -94,7 +94,7 @@ bool Editor::ensureSoftwareImage() {
     return true;
 }
 
-void Editor::presentSoftware(int x, int y, int w, int h) {
+void Editor::presentSoftwareRegion(int x, int y, int w, int h) {
     if (!ensureSoftwareImage()) return;
     if (w <= 0 || h <= 0) {
         x = 0;
@@ -132,15 +132,15 @@ void Editor::presentSoftware(int x, int y, int w, int h) {
         if (image->bits_per_pixel % 8 == 0 && image->bits_per_pixel <= int(sizeof(unsigned long) * 8)) {
             int bytesPerPixel = image->bits_per_pixel / 8;
             bool leastSignificantByteFirst = image->byte_order == LSBFirst;
-            for (int y = 0; y < height; ++y) {
-                unsigned char* row = reinterpret_cast<unsigned char*>(image->data) + size_t(y) * image->bytes_per_line;
-                const unsigned int* source = softwarePixels + size_t(y) * width;
-                for (int x = 0; x < width; ++x) {
-                    unsigned int rgb = source[x];
+            for (int rowIndex = y; rowIndex < y + h; ++rowIndex) {
+                unsigned char* row = reinterpret_cast<unsigned char*>(image->data) + size_t(rowIndex) * image->bytes_per_line;
+                const unsigned int* source = softwarePixels + size_t(rowIndex) * width;
+                for (int column = x; column < x + w; ++column) {
+                    unsigned int rgb = source[column];
                     unsigned long pixel = redTable[(rgb >> 16) & 0xffu] |
                                           greenTable[(rgb >> 8) & 0xffu] |
                                           blueTable[rgb & 0xffu];
-                    unsigned char* destination = row + size_t(x) * bytesPerPixel;
+                    unsigned char* destination = row + size_t(column) * bytesPerPixel;
                     for (int byte = 0; byte < bytesPerPixel; ++byte) {
                         int shift = (leastSignificantByteFirst ? byte : bytesPerPixel - 1 - byte) * 8;
                         destination[byte] = static_cast<unsigned char>(pixel >> shift);
@@ -148,14 +148,14 @@ void Editor::presentSoftware(int x, int y, int w, int h) {
                 }
             }
         } else {
-            for (int y = 0; y < height; ++y) {
-                const unsigned int* source = softwarePixels + size_t(y) * width;
-                for (int x = 0; x < width; ++x) {
-                    unsigned int rgb = source[x];
+            for (int row = y; row < y + h; ++row) {
+                const unsigned int* source = softwarePixels + size_t(row) * width;
+                for (int column = x; column < x + w; ++column) {
+                    unsigned int rgb = source[column];
                     unsigned long pixel = redTable[(rgb >> 16) & 0xffu] |
                                           greenTable[(rgb >> 8) & 0xffu] |
                                           blueTable[rgb & 0xffu];
-                    XPutPixel(image, x, y, pixel);
+                    XPutPixel(image, column, row, pixel);
                 }
             }
         }

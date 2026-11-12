@@ -34,4 +34,8 @@ int Editor::runBenchmark(int frames, const char* screenshotPath) {
     return impl_->editor.runBenchmark(frames, screenshotPath);
 }
 
+void Editor::setDebugRedraw(bool enabled) {
+    impl_->editor.setDebugRedraw(enabled);
+}
+
 }

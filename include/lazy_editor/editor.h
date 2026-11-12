@@ -23,6 +23,7 @@ public:
     int run();
     bool restartRequested() const;
     int runBenchmark(int frames, const char* screenshotPath = nullptr);
+    void setDebugRedraw(bool enabled);
 
 private:
     struct Impl;

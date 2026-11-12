@@ -118,6 +118,8 @@ ctest --test-dir build --output-on-failure
 
 Run the editor with `./build/citetext`, or start a full-window interactive terminal with `./build/citetext --terminal`. The benchmark executable is `./build/bench`.
 
+Use `./build/citetext --x11-only --debug-redraw [file]` to flash each updated region pink for 40 ms before presenting its contents. Software caret blinks update only the caret rectangle, including with wrapped text and docked panes; same-row caret movement updates only the old/new caret rectangles. Edits use line redraws when safe, otherwise a full redraw. OpenGL debug mode flashes full-frame redraws.
+
 The editor opens with a full-height file explorer beside the editor and a terminal below the editor column. Use `File > Open Folder...` to set the workspace root; the expandable explorer stays within that folder, and the workspace is remembered between launches. Drag either divider to resize its pane. Files open in editor tabs, which retain their buffer and cursor state while switching. On Linux, the terminal runs a persistent interactive Bash session in the workspace, loads the user's Bash configuration for completion and aliases, renders ANSI foreground colors, and supports basic full-screen TUIs with cursor addressing and alternate screens. Windows retains one-shot command execution.
 
 Press **F3** or **Ctrl+Shift+P** to open the command list, including while a terminal has focus. Type to filter, use Up/Down to select, and press Enter or click a command to run it; Escape closes the list. **Restart** relaunches the program with its original arguments and saved settings after confirmation. Save your work first: unsaved edits are discarded and terminal sessions close.

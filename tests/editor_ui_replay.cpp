@@ -18,6 +18,91 @@ static void require(bool condition, const char* message) {
 static void capture(Editor& editor, const std::filesystem::path& outputDirectory, const char* name);
 
 struct EditorTestAccess {
+    static void verifyPartialRedraw(const char* inputPath) {
+        Editor editor(inputPath, true, false);
+        require(editor.initializeWindow(), "partial redraw test window should initialize");
+        const bool originalWrap = editor.lineWrap;
+        const bool originalNumbers = editor.lineNumbers;
+        const bool originalHighlight = editor.highlightLine;
+        const bool originalExplorerRight = editor.explorerOnRight;
+        editor.lines = {std::string(200, 'W'), "second line"};
+        editor.cursorLine = editor.cursorColumn = editor.scroll = 0;
+        editor.horizontalScroll = 0;
+        editor.horizontalExtentDirty = true;
+        for (bool wrapped : {false, true}) {
+            editor.lineWrap = wrapped;
+            editor.lineNumbers = wrapped;
+            editor.highlightLine = !wrapped;
+            editor.explorerOnRight = wrapped;
+            editor.cursorColumn = wrapped ? editor.wrappedSegmentEnd(0, 0) + 2 : 2;
+            editor.selectionAnchorLine = 0;
+            editor.selectionAnchorColumn = 0;
+            editor.selectionActive = true;
+            editor.caretVisible = true;
+            editor.lastFrameMs = 0;
+            editor.dirty = true;
+            require(editor.renderIfDirty(), "initial caret frame should render");
+            require(!editor.caretBackground.pixels.empty(), "visible caret should cache its background");
+            const auto visible = std::vector<unsigned int>(editor.softwarePixels,
+                editor.softwarePixels + size_t(editor.width) * editor.height);
+            editor.lastFrameMs = 0;
+            editor.caretVisible = false;
+            editor.drawCaretLine();
+            require(!editor.dirty && editor.lastFrameMs == 0, "blinking should not render a full frame");
+            const auto hidden = std::vector<unsigned int>(editor.softwarePixels,
+                editor.softwarePixels + size_t(editor.width) * editor.height);
+            require(hidden != visible, "hiding the caret should update its pixels");
+            editor.draw();
+            require(std::equal(hidden.begin(), hidden.end(), editor.softwarePixels),
+                "cached caret background should match a full redraw over selected text");
+            editor.caretVisible = true;
+            editor.setDebugRedraw(wrapped);
+            editor.drawCaretLine();
+            editor.setDebugRedraw(false);
+            require(std::equal(visible.begin(), visible.end(), editor.softwarePixels),
+                "showing the caret should restore the frame without leaving debug pink pixels");
+
+            editor.clearSelection();
+            editor.draw();
+            editor.dirty = false;
+            require(editor.handleKey({EditorKey::Right, false, false, false, ""}), "caret movement should be handled");
+            require(editor.partialRedrawCaret, "same-row movement should request caret-only redraw");
+            editor.lastFrameMs = 0;
+            require(editor.renderIfDirty(), "caret-only movement should render");
+            const auto moved = std::vector<unsigned int>(editor.softwarePixels,
+                editor.softwarePixels + size_t(editor.width) * editor.height);
+            editor.lastFrameMs = 0;
+            editor.draw();
+            require(std::equal(moved.begin(), moved.end(), editor.softwarePixels),
+                "caret-only movement should match a full redraw at the old and new positions");
+            editor.dirty = true;
+            editor.handleKey({EditorKey::Right, false, false, false, ""});
+            require(!editor.partialRedrawCaret, "pending damage must not be replaced by caret-only redraw");
+        }
+        editor.lineWrap = false;
+        editor.cursorColumn = 0;
+        editor.cursorLine = 1;
+        editor.scroll = 0;
+        editor.horizontalScroll = 0;
+        editor.lastFrameMs = 0;
+        editor.dirty = true;
+        require(editor.renderIfDirty(), "line edit test frame should render");
+        editor.handleKey({EditorKey::Unknown, false, false, false, "x"});
+        require(editor.partialRedrawLine == 1, "safe single-line edits should request line-only redraw");
+        editor.lastFrameMs = 0;
+        require(editor.renderIfDirty(), "partial line should render");
+        const auto edited = std::vector<unsigned int>(editor.softwarePixels,
+            editor.softwarePixels + size_t(editor.width) * editor.height);
+        editor.lastFrameMs = 0;
+        editor.draw();
+        require(std::equal(edited.begin(), edited.end(), editor.softwarePixels),
+            "partial line edits should preserve right-side pane pixels and match a full redraw");
+        editor.lineWrap = originalWrap;
+        editor.lineNumbers = originalNumbers;
+        editor.highlightLine = originalHighlight;
+        editor.explorerOnRight = originalExplorerRight;
+    }
+
     static void sendText(Editor& editor, const std::string& text) {
         for (unsigned char character : text) {
 #ifdef _WIN32
@@ -265,6 +350,7 @@ struct EditorTestAccess {
     #else
         setenv("XDG_CONFIG_HOME", testConfig.c_str(), 1);
     #endif
+        verifyPartialRedraw(inputPath);
         Editor editor(inputPath, true, false);
         EditorTestAccess::useCurrentLayout(editor);
         require(editor.initializeWindow(), "test editor window should initialize");
@@ -693,6 +779,7 @@ struct EditorTestAccess {
     static void render(Editor& editor) {
         editor.lastFrameMs = 0.0;
         editor.partialRedrawLine = -1;
+        editor.partialRedrawCaret = false;
         editor.dirty = true;
         require(editor.renderIfDirty(), "software frame should render");
     }

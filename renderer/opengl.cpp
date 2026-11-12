@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <thread>
 #ifdef _WIN32
 #include <cstring>
 #endif
@@ -50,6 +51,17 @@ bool Editor::beginGLFrame() {
     glOrtho(0, width, height, 0, -1, 1);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
+    if (debugRedraw) {
+        glClearColor(1.f, 0.f, 0.65f, 1.f);
+        glClear(GL_COLOR_BUFFER_BIT);
+#ifdef _WIN32
+        SwapBuffers(deviceContext);
+#else
+        glXSwapBuffers(display, window);
+#endif
+        glFinish();
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    }
     glClearColor(0.f, 0.f, 0.f, 1.f);
     glClear(GL_COLOR_BUFFER_BIT);
     glBindTexture(GL_TEXTURE_2D, atlas);

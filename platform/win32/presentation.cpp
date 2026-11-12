@@ -10,7 +10,7 @@ bool Editor::ensureSoftwareImage() {
     return true;
 }
 
-void Editor::presentSoftware(int x, int y, int w, int h) {
+void Editor::presentSoftwareRegion(int x, int y, int w, int h) {
     if (!ensureSoftwareImage()) return;
     if (w <= 0 || h <= 0) {
         x = 0;

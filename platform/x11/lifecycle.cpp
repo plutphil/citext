@@ -153,6 +153,7 @@ int Editor::run() {
             updatePointerArea(event.xmotion.x, event.xmotion.y);
         }
         partialRedrawLine = -1;
+        partialRedrawCaret = false;
         switch (event.type) {
             case Expose:
                 if (event.xexpose.count == 0) dirty = true;

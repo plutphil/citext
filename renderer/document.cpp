@@ -42,7 +42,7 @@ void Editor::draw() {
 
     drawScrollbar();
     drawStatusBar();
-    if (caretVisible && menuOpen < 0) drawCaret();
+    if (menuOpen < 0) drawCaret();
     }
     drawDockedPanels();
     if (!terminalMode) {
@@ -72,6 +72,11 @@ void Editor::draw() {
 
 void Editor::drawCaretLine() {
     if (mode != Mode::Normal || menuOpen >= 0) return;
+    if (dirty) {
+        renderIfDirty();
+        return;
+    }
+    if (rendererBackend() == RendererBackend::Software && redrawSoftwareCaret()) return;
     if (lineWrap) {
         dirty = true;
         renderIfDirty();
@@ -85,7 +90,7 @@ void Editor::drawCaretLine() {
     }
 #if EDITOR_ENABLE_OPENGL && !defined(_WIN32)
     // Front-buffer drawing is unreliable under Windows DWM; fall through to a full redraw there.
-    if (rendererBackend() == RendererBackend::OpenGL) {
+    if (rendererBackend() == RendererBackend::OpenGL && !debugRedraw) {
     if (!glReady) return;
     bool blockComment = false;
     for (size_t row = 0; row < cursorLine; ++row) syntaxColors(lines[row], blockComment);
@@ -249,6 +254,7 @@ void Editor::drawLine(size_t row, bool& blockComment, size_t visualRow, size_t s
 }
 
 void Editor::drawCaret() {
+    if (rendererBackend() == RendererBackend::Software) caretBackground.pixels.clear();
     size_t cursorVisualRow = visualRowForPosition(cursorLine, cursorColumn);
     if (cursorVisualRow >= scroll && cursorVisualRow < scroll + size_t(visibleRows())) {
         auto visualPosition = visualRowPosition(cursorVisualRow);
@@ -256,9 +262,28 @@ void Editor::drawCaret() {
                                 : textPixelWidth(cursorLine, cursorColumn) - horizontalScroll;
         float cursorX = float(textContentLeft() + segmentX);
         float cursorY = float((cursorVisualRow - scroll) * lineHeight + editorContentTop() + textPaddingPx());
-        if (rendererBackend() == RendererBackend::Software) fillSoftwareRect(int(cursorX), int(cursorY), caretWidth, lineHeight - 2, 1.f, 1.f, 1.f);
+        if (rendererBackend() == RendererBackend::Software) {
+            const int left = std::max(int(cursorX), textContentLeft());
+            const int top = std::max(int(cursorY), editorContentTop());
+            const int right = std::min(int(cursorX) + caretWidth, editorContentRight() - scrollbarWidthPx());
+            const int bottom = std::min(int(cursorY) + lineHeight - 2, editorContentBottom());
+            if (left >= right || top >= bottom) return;
+            caretBackground.x = left;
+            caretBackground.y = top;
+            caretBackground.width = right - left;
+            caretBackground.height = bottom - top;
+            caretBackground.line = cursorLine;
+            caretBackground.column = cursorColumn;
+            caretBackground.scroll = scroll;
+            caretBackground.horizontalScroll = horizontalScroll;
+            caretBackground.pixels.resize(size_t(right - left) * (bottom - top));
+            for (int row = top; row < bottom; ++row)
+                std::copy_n(softwarePixels + size_t(row) * width + left, right - left,
+                            caretBackground.pixels.data() + size_t(row - top) * (right - left));
+            if (caretVisible) fillSoftwareRect(left, top, right - left, bottom - top, 1.f, 1.f, 1.f);
+        }
     #if EDITOR_ENABLE_OPENGL
-        else {
+        else if (caretVisible) {
             glDisable(GL_TEXTURE_2D);
             glColor3f(1.f, 1.f, 1.f);
             glBegin(GL_QUADS);
@@ -363,20 +388,20 @@ void Editor::drawTerminalText(const std::string& text, float x, float baseline, 
 }
 
 bool Editor::redrawSoftwareLine(size_t row) {
-    if (!softwarePixels || row < scroll || row >= scroll + size_t(visibleRows()) || mode != Mode::Normal || menuOpen >= 0)
+    if (!softwarePixels || lineWrap || row >= lines.size() || row < scroll ||
+        row >= scroll + size_t(visibleRows()) || mode != Mode::Normal || menuOpen >= 0)
         return false;
     int top = editorContentTop() + textPaddingPx() + int(row - scroll) * lineHeight;
     int contentLeft = editorContentLeft();
-    int contentWidth = std::max(1, width - scrollbarWidthPx() - contentLeft);
+    int contentWidth = std::max(1, editorContentRight() - scrollbarWidthPx() - contentLeft);
+    if (top + lineHeight > editorContentBottom()) return false;
+    caretBackground.pixels.clear();
     fillSoftwareRect(contentLeft, top, contentWidth, lineHeight, 0.f, 0.f, 0.f);
     bool blockComment = false;
     for (size_t preceding = 0; preceding < row; ++preceding)
         syntaxColors(lines[preceding], blockComment);
     drawLine(row, blockComment);
-    if (caretVisible && cursorLine == row) drawCaret();
-    drawStatusBar();
+    if (cursorLine == row) drawCaret();
     presentSoftware(contentLeft, top, contentWidth, lineHeight);
-    int statusTop = height - statusBarHeight();
-    presentSoftware(0, statusTop, width, statusBarHeight());
     return true;
 }

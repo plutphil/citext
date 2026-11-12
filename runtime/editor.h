@@ -53,6 +53,7 @@ public:
     int run();
     bool restartRequested() const { return restartPending; }
     int runBenchmark(int frames, const char* screenshotPath);
+    void setDebugRedraw(bool enabled) { debugRedraw = enabled; }
 
 private:
     friend struct EditorTestAccess;
@@ -171,6 +172,8 @@ private:
     void fillSoftwareRect(int x, int y, int w, int h, float r, float g, float b, float alpha = 1.f);
     bool ensureSoftwareImage();
     void presentSoftware(int x = 0, int y = 0, int w = 0, int h = 0);
+    void presentSoftwareRegion(int x, int y, int w, int h);
+    bool redrawSoftwareCaret();
     bool redrawSoftwareLine(size_t row);
     void draw();
     void drawLine(size_t row, bool& blockComment, size_t visualRow = static_cast<size_t>(-1),
@@ -488,6 +491,13 @@ private:
     bool imagePixelLayoutMatches = false;
 #endif
     int partialRedrawLine = -1;
+    bool partialRedrawCaret = false, debugRedraw = false;
+    struct CaretBackground {
+        int x = 0, y = 0, width = 0, height = 0;
+        size_t line = 0, column = 0, scroll = 0;
+        int horizontalScroll = 0;
+        std::vector<unsigned int> pixels;
+    } caretBackground;
     bool firstPaintLogged = false, caretVisible = true;
     enum class Mode { Normal, Open, Settings, OpenFolder, FileDialog, CommandPalette, RestartConfirm } mode = Mode::Normal;
     std::string commandQuery;

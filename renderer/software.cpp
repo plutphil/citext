@@ -2,15 +2,63 @@
 
 #include <cstdio>
 #include <algorithm>
+#include <thread>
 
 bool Editor::beginSoftwareFrame() {
     if (!ensureSoftwareImage() || !softwarePixels) return false;
+    caretBackground.pixels.clear();
     std::fill_n(softwarePixels, size_t(width) * height, 0u);
     return true;
 }
 
 void Editor::endSoftwareFrame() {
     presentSoftware();
+}
+
+void Editor::presentSoftware(int x, int y, int w, int h) {
+    if (!ensureSoftwareImage()) return;
+    if (w <= 0 || h <= 0) {
+        x = y = 0;
+        w = width;
+        h = height;
+    }
+    const int left = std::clamp(x, 0, width);
+    const int top = std::clamp(y, 0, height);
+    const int right = std::clamp(x + w, left, width);
+    const int bottom = std::clamp(y + h, top, height);
+    w = right - left;
+    h = bottom - top;
+    if (w == 0 || h == 0) return;
+    if (debugRedraw) {
+        std::vector<unsigned int> saved(size_t(w) * h);
+        for (int row = 0; row < h; ++row)
+            std::copy_n(softwarePixels + size_t(top + row) * width + left, w, saved.data() + size_t(row) * w);
+        fillSoftwareRect(left, top, w, h, 1.f, 0.f, 0.65f);
+        presentSoftwareRegion(left, top, w, h);
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        for (int row = 0; row < h; ++row)
+            std::copy_n(saved.data() + size_t(row) * w, w, softwarePixels + size_t(top + row) * width + left);
+    }
+    presentSoftwareRegion(left, top, w, h);
+}
+
+bool Editor::redrawSoftwareCaret() {
+    const auto& background = caretBackground;
+    if (!softwarePixels || background.pixels.empty() || mode != Mode::Normal || menuOpen >= 0 ||
+        terminalMode || background.line != cursorLine || background.scroll != scroll ||
+        background.horizontalScroll != horizontalScroll ||
+        (!partialRedrawCaret && background.column != cursorColumn))
+        return false;
+    const int x = background.x, y = background.y, w = background.width, h = background.height;
+    for (int row = 0; row < h; ++row)
+        std::copy_n(background.pixels.data() + size_t(row) * w, w,
+                    softwarePixels + size_t(y + row) * width + x);
+    if (partialRedrawCaret) drawCaret();
+    else if (caretVisible) fillSoftwareRect(x, y, w, h, 1.f, 1.f, 1.f);
+    presentSoftware(x, y, w, h);
+    if (!caretBackground.pixels.empty() && (caretBackground.x != x || caretBackground.y != y))
+        presentSoftware(caretBackground.x, caretBackground.y, caretBackground.width, caretBackground.height);
+    return true;
 }
 
 void Editor::drawSoftwareGlyph(const Glyph& glyph, int x, int y, float r, float g, float b,

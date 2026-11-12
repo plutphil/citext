@@ -69,22 +69,22 @@ int Editor::runBenchmark(int frames, const char* screenshotPath) {
          printf("X11_PRESENT pixel_conversion_mean_ms=%.3f x11_upload_mean_ms=%.3f direct_framebuffer=%s frames=%zu\n",
              pixelConversionMean, x11UploadMean, lastDirectPixelPath ? "yes" : "no", frameTimes.size());
     #endif
-        std::vector<double> caretLineTimes;
-        caretLineTimes.reserve(size_t(frames));
+        std::vector<double> caretTimes;
+        caretTimes.reserve(size_t(frames));
         for (int frame = 0; frame < frames; ++frame) {
             caretVisible = !caretVisible;
             auto partialStart = Clock::now();
-            if (!redrawSoftwareLine(cursorLine)) break;
-            caretLineTimes.push_back(elapsed(partialStart));
+            if (!redrawSoftwareCaret()) break;
+            caretTimes.push_back(elapsed(partialStart));
         }
-        if (!caretLineTimes.empty()) {
-            double caretLineMean = std::accumulate(caretLineTimes.begin(), caretLineTimes.end(), 0.0) / caretLineTimes.size();
+        if (!caretTimes.empty()) {
+            double caretMean = std::accumulate(caretTimes.begin(), caretTimes.end(), 0.0) / caretTimes.size();
         #ifdef _WIN32
-                 printf("SOFTWARE_PARTIAL caret_line_mean_ms=%.3f region=%dx%d frames=%zu\n",
-                     caretLineMean, std::max(1, width - scrollbarWidthPx()), lineHeight, caretLineTimes.size());
+                 printf("SOFTWARE_PARTIAL caret_mean_ms=%.3f region=%dx%d frames=%zu\n",
+                     caretMean, caretBackground.width, caretBackground.height, caretTimes.size());
         #else
-                 printf("X11_PARTIAL caret_line_mean_ms=%.3f region=%dx%d frames=%zu\n",
-                   caretLineMean, std::max(1, width - scrollbarWidthPx()), lineHeight, caretLineTimes.size());
+                 printf("X11_PARTIAL caret_mean_ms=%.3f region=%dx%d frames=%zu\n",
+                   caretMean, caretBackground.width, caretBackground.height, caretTimes.size());
         #endif
         }
     }

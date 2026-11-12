@@ -4,6 +4,10 @@
 #include <string>
 
 bool Editor::handleKey(const EditorKeyEvent& event) {
+    const bool wasDirty = dirty;
+    partialRedrawCaret = false;
+    partialRedrawLine = -1;
+    const size_t previousScroll = scroll;
     int previousHorizontalScroll = horizontalScroll;
     caretVisible = true;
     nextBlink = Clock::now() + std::chrono::milliseconds(500);
@@ -151,10 +155,15 @@ bool Editor::handleKey(const EditorKeyEvent& event) {
         }
         ensureCaretVerticallyVisible();
         ensureCaretHorizontallyVisible();
+        partialRedrawCaret = !wasDirty && !hadSelection && !hasSelection() &&
+            cursorLine == previousLine && scroll == previousScroll &&
+            horizontalScroll == previousHorizontalScroll &&
+            visualRowForPosition(cursorLine, cursorColumn) == visualRowForPosition(previousLine, previousColumn);
         dirty = true;
         return true;
     }
 
+    const int previousHorizontalRange = maxHorizontalScroll();
     horizontalExtentDirty = true;
     bool singleLineEdit = false;
     switch (key) {
@@ -211,7 +220,9 @@ bool Editor::handleKey(const EditorKeyEvent& event) {
                                  lines[cursorLine].find("/*") != std::string::npos ||
                                  lines[cursorLine].find("*/") != std::string::npos;
     size_t caretVisualRow = visualRowForPosition(cursorLine, cursorColumn);
-    if (singleLineEdit && !lineWrap && !hadSelection && !commentStateMayChange && cursorLine == previousLine &&
+    if (!wasDirty && singleLineEdit && !lineWrap && !hadSelection && !commentStateMayChange && cursorLine == previousLine &&
+        scroll == previousScroll &&
+        maxHorizontalScroll() == previousHorizontalRange &&
         horizontalScroll == previousHorizontalScroll && scroll <= caretVisualRow &&
         caretVisualRow < scroll + size_t(visibleRows()))
         partialRedrawLine = int(cursorLine);
