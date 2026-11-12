@@ -1,10 +1,14 @@
 #include "editor.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <thread>
 
 void Editor::draw() {
+    std::fprintf(stderr, "Repaint area: full window x=0 y=0 w=%d h=%d backend=%s\n",
+        width, height, rendererBackend() == RendererBackend::Software ? "software" : "OpenGL");
     const bool measureSoftwareFrame = rendererBackend() == RendererBackend::Software && benchmarkTimings;
     const auto softwareDrawStart = measureSoftwareFrame ? Clock::now() : Clock::time_point{};
     if (!beginRendererFrame()) return;
@@ -404,4 +408,49 @@ bool Editor::redrawSoftwareLine(size_t row) {
     if (cursorLine == row) drawCaret();
     presentSoftware(contentLeft, top, contentWidth, lineHeight);
     return true;
+}
+
+bool Editor::redrawOpenGLLine(size_t row) {
+#if EDITOR_ENABLE_OPENGL && !defined(_WIN32)
+    if (!glReady || lineWrap || row >= lines.size() || row < scroll ||
+        row >= scroll + size_t(visibleRows()) || mode != Mode::Normal || menuOpen >= 0) return false;
+    if (!glXMakeCurrent(display, window, context)) return false;
+    const int top = editorContentTop() + textPaddingPx() + int(row - scroll) * lineHeight;
+    const int contentLeft = editorContentLeft();
+    const int contentWidth = std::max(1, editorContentRight() - scrollbarWidthPx() - contentLeft);
+    if (top + lineHeight > editorContentBottom()) return false;
+    std::fprintf(stderr, "Repaint area: editor line x=%d y=%d w=%d h=%d backend=OpenGL\n",
+        contentLeft, top, contentWidth, lineHeight);
+
+    glDrawBuffer(GL_FRONT);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(contentLeft, height - top - lineHeight, contentWidth, lineHeight);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0, width, height, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+
+    if (debugRedraw) {
+        glDisable(GL_TEXTURE_2D);
+        drawRect(float(contentLeft), float(top), float(contentWidth), float(lineHeight), 1.f, 0.f, 0.65f);
+        glFlush();
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    }
+
+    glDisable(GL_TEXTURE_2D);
+    drawRect(float(contentLeft), float(top), float(contentWidth), float(lineHeight), 0.f, 0.f, 0.f);
+    bool blockComment = false;
+    for (size_t preceding = 0; preceding < row; ++preceding)
+        syntaxColors(lines[preceding], blockComment);
+    drawLine(row, blockComment);
+    if (cursorLine == row) drawCaret();
+    glFlush();
+    glDisable(GL_SCISSOR_TEST);
+    glDrawBuffer(GL_BACK);
+    return true;
+#else
+    (void)row;
+    return false;
+#endif
 }

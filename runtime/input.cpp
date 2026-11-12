@@ -5,6 +5,7 @@
 
 bool Editor::handleKey(const EditorKeyEvent& event) {
     const bool wasDirty = dirty;
+    partialRedrawPanel = PanelRedraw::NoPanel;
     partialRedrawCaret = false;
     partialRedrawLine = -1;
     const size_t previousScroll = scroll;

@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <array>
 
-void Editor::drawDockedPanels() {
+void Editor::drawDockedPanels(PanelRedraw panel) {
     const float fg[3] = {0.88f, 0.91f, 0.94f};
-    if (threeColumnLayout && !drawingExtraTerminalPanel) drawExtraTerminalPanel();
-    if (explorerVisible && !drawingExtraTerminalPanel) {
+    if ((panel == PanelRedraw::All || panel == PanelRedraw::ExtraTerminal) &&
+        threeColumnLayout && !drawingExtraTerminalPanel) drawExtraTerminalPanel();
+    if ((panel == PanelRedraw::All || panel == PanelRedraw::Explorer) &&
+        explorerVisible && !drawingExtraTerminalPanel) {
         int panelWidth = explorerWidthPx();
         int panelLeft = explorerPanelLeftPx();
         int top = menuBarHeight();
@@ -58,7 +60,9 @@ void Editor::drawDockedPanels() {
         }
     }
 
-    if (terminalVisible || drawingExtraTerminalPanel) {
+    if ((panel == PanelRedraw::All || panel == PanelRedraw::Terminal ||
+         (panel == PanelRedraw::ExtraTerminal && drawingExtraTerminalPanel)) &&
+        (terminalVisible || drawingExtraTerminalPanel)) {
         int left = drawingExtraTerminalPanel ? editorContentRight() : editorContentLeft();
         int top = drawingExtraTerminalPanel ? menuBarHeight() : (terminalMode ? 0 : editorContentBottom());
         int panelHeight = drawingExtraTerminalPanel ? explorerContentBottom() - top
@@ -235,7 +239,7 @@ void Editor::drawExtraTerminalPanel() {
         bool previous = drawingExtraTerminalPanel;
         drawingExtraTerminalPanel = true;
         terminalFocused = extraTerminalFocused;
-        drawDockedPanels();
+        drawDockedPanels(PanelRedraw::ExtraTerminal);
         drawingExtraTerminalPanel = previous;
     });
 }

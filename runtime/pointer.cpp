@@ -97,6 +97,7 @@ Editor::PointerCursor Editor::pointerCursorAt(int x, int y) const {
 }
 
 void Editor::handlePointerMove(int x, int y) {
+    partialRedrawPanel = PanelRedraw::NoPanel;
     updatePointerCursor(x, y);
     updateTabCloseHover(x, y);
     bool overEditor = x >= editorContentLeft() && x < width && y >= editorContentTop() && y < editorContentBottom();
@@ -133,6 +134,7 @@ void Editor::handlePointerMove(int x, int y) {
             size_t maximum = maxTerminalScroll();
             terminalScroll = maximum - size_t(std::lround(double(position) / travel * maximum));
         });
+        partialRedrawPanel = PanelRedraw::ExtraTerminal;
         dirty = true;
     } else if (draggingTerminalScrollbar) {
         int trackTop = terminalOutputTop();
@@ -142,6 +144,7 @@ void Editor::handlePointerMove(int x, int y) {
         int position = std::clamp(y - trackTop - terminalScrollbarGrabOffset, 0, travel);
         size_t maxScroll = maxTerminalScroll();
         terminalScroll = maxScroll - size_t(std::lround(double(position) / travel * maxScroll));
+        partialRedrawPanel = PanelRedraw::Terminal;
         dirty = true;
     } else if (draggingExtraTerminalSplitter) {
         extraTerminalWidth = std::max(1, ((width - std::clamp(x, editorContentLeft(), width)) * 100 +
@@ -168,6 +171,7 @@ void Editor::handlePointerMove(int x, int y) {
         int travel = std::max(1, trackHeight - thumbHeight);
         int position = std::clamp(y - trackTop - explorerScrollbarGrabOffset, 0, travel);
         explorerScroll = size_t(std::lround(double(position) / travel * maxExplorerScroll()));
+        partialRedrawPanel = PanelRedraw::Explorer;
         dirty = true;
     } else if (draggingExtraTerminalSelection) {
         withExtraTerminalSession([&] { updateTerminalSelection(x, y); });

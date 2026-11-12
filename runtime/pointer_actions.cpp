@@ -7,6 +7,7 @@
 using namespace std::chrono;
 
 void Editor::handleButtonPress(const EditorPointerEvent& event) {
+    partialRedrawPanel = PanelRedraw::NoPanel;
     if (mode != Mode::Normal) {
         handleModalClick(event);
         return;
@@ -21,6 +22,7 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
             size_t step = 3;
             if (event.button == 4) explorerScroll = explorerScroll > step ? explorerScroll - step : 0;
             else explorerScroll = std::min(maxExplorerScroll(), explorerScroll + step);
+            partialRedrawPanel = PanelRedraw::Explorer;
             dirty = true;
             return;
         }
@@ -28,11 +30,13 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
             event.x < editorContentRight() && event.y < explorerContentBottom()) {
             if (event.control) {
                 changeTerminalFontSize(activeTerminalFontSize() + (event.button == 4 ? 2 : -2));
+                partialRedrawPanel = PanelRedraw::Terminal;
                 return;
             }
             size_t maxScroll = maxTerminalScroll();
             if (event.button == 4) terminalScroll = std::min(maxScroll, terminalScroll + 3);
             else terminalScroll = terminalScroll > 3 ? terminalScroll - 3 : 0;
+            partialRedrawPanel = PanelRedraw::Terminal;
             dirty = true;
             return;
         }
@@ -43,12 +47,14 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
                 withExtraTerminalSession([&] {
                     changeTerminalFontSize(activeTerminalFontSize() + (event.button == 4 ? 2 : -2));
                 });
+                partialRedrawPanel = PanelRedraw::ExtraTerminal;
                 return;
             }
             withExtraTerminalSession([&] {
                 if (event.button == 4) terminalScroll = std::min(maxTerminalScroll(), terminalScroll + 3);
                 else terminalScroll = terminalScroll > 3 ? terminalScroll - 3 : 0;
             });
+            partialRedrawPanel = PanelRedraw::ExtraTerminal;
             dirty = true;
             return;
         }
@@ -212,6 +218,7 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
                 int position = std::clamp(event.y - trackTop - thumbHeight / 2, 0, std::max(1, trackHeight - thumbHeight));
                 explorerScroll = size_t(std::lround(double(position) / std::max(1, trackHeight - thumbHeight) * maxExplorerScroll()));
             }
+            partialRedrawPanel = PanelRedraw::Explorer;
             dirty = true;
         } else if (event.y >= trackTop) {
             int row = (event.y - trackTop) / scaleUi(24);

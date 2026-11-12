@@ -186,6 +186,7 @@ void Editor::activateExplorerEntry(int row) {
         std::string key = item.path.lexically_normal().u8string();
         if (expandedExplorerFolders.erase(key) == 0) expandedExplorerFolders.insert(std::move(key));
         refreshExplorer();
+        partialRedrawPanel = PanelRedraw::Explorer;
         return;
     }
     openDocument(item.path.u8string());

@@ -74,6 +74,7 @@ bool Editor::reportTerminalPointer(const EditorPointerEvent& event, TerminalPoin
         if (event.button <= 3) {
             terminalSelectionActive = false;
             terminalMouseButton = event.button;
+            partialRedrawPanel = extraTerminalSessionActive ? PanelRedraw::ExtraTerminal : PanelRedraw::Terminal;
             dirty = true;
         }
     } else if (release) terminalMouseButton = 0;

@@ -60,6 +60,7 @@ private:
 
     using Clock = std::chrono::steady_clock;
 
+    enum class PanelRedraw { NoPanel, All, Explorer, Terminal, ExtraTerminal };
     bool renderIfDirty();
 #ifdef _WIN32
     bool dispatchWin32InputMessage(const MSG& message, bool control, bool shift, bool alt, bool& open);
@@ -173,8 +174,10 @@ private:
     bool ensureSoftwareImage();
     void presentSoftware(int x = 0, int y = 0, int w = 0, int h = 0);
     void presentSoftwareRegion(int x, int y, int w, int h);
+    void redrawSoftwareStatusBar();
     bool redrawSoftwareCaret();
     bool redrawSoftwareLine(size_t row);
+    bool redrawOpenGLLine(size_t row);
     void draw();
     void drawLine(size_t row, bool& blockComment, size_t visualRow = static_cast<size_t>(-1),
                   size_t startColumn = 0, size_t endColumn = static_cast<size_t>(-1), bool firstVisualRow = true);
@@ -187,11 +190,12 @@ private:
     void drawTerminalText(const std::string& text, float x, float baseline, float r, float g, float b);
     void drawScrollbar();
     void drawStatusBar();
+    bool redrawSoftwarePanel(PanelRedraw panel);
     void drawTabCloseControl(size_t index, int tabLeft, int top);
     void redrawSoftwareTabClose(size_t index);
     void updateTabCloseHover(int x, int y);
     void drawMenus();
-    void drawDockedPanels();
+    void drawDockedPanels(PanelRedraw panel = PanelRedraw::All);
     void drawExtraTerminalPanel();
     void drawTabs();
     void openFolder();
@@ -492,6 +496,7 @@ private:
 #endif
     int partialRedrawLine = -1;
     bool partialRedrawCaret = false, debugRedraw = false;
+    PanelRedraw partialRedrawPanel = PanelRedraw::NoPanel;
     struct CaretBackground {
         int x = 0, y = 0, width = 0, height = 0;
         size_t line = 0, column = 0, scroll = 0;

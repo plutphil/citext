@@ -1,5 +1,7 @@
 #include "editor.h"
 
+#include <cstdio>
+
 bool Editor::rebuildFontCache(bool uiFont) {
     if (rendererBackend() == RendererBackend::Software) {
     if (!softwareReady) return true;
@@ -91,18 +93,35 @@ bool Editor::renderIfDirty() {
 #endif
     }
     auto frameStart = Clock::now();
-    if (rendererBackend() == RendererBackend::Software && partialRedrawCaret && redrawSoftwareCaret()) {
+    std::fprintf(stderr, "Repaint request: panel=%d caret=%d line=%d backend=%s\n",
+        int(partialRedrawPanel), partialRedrawCaret ? 1 : 0, partialRedrawLine,
+        rendererBackend() == RendererBackend::Software ? "software" : "OpenGL");
+    if (rendererBackend() == RendererBackend::Software && partialRedrawPanel != PanelRedraw::NoPanel &&
+        redrawSoftwarePanel(partialRedrawPanel)) {
+        partialRedrawLine = -1;
+        partialRedrawCaret = false;
+    } else if (rendererBackend() == RendererBackend::Software && partialRedrawCaret && redrawSoftwareCaret()) {
         partialRedrawLine = -1;
     } else if (rendererBackend() == RendererBackend::Software && partialRedrawLine >= 0 &&
         redrawSoftwareLine(size_t(partialRedrawLine))) {
         partialRedrawLine = -1;
+#if EDITOR_ENABLE_OPENGL && !defined(_WIN32)
+    } else if (rendererBackend() == RendererBackend::OpenGL && partialRedrawLine >= 0 &&
+        redrawOpenGLLine(size_t(partialRedrawLine))) {
+        partialRedrawLine = -1;
+#endif
     } else {
+        if (partialRedrawPanel != PanelRedraw::NoPanel || partialRedrawCaret || partialRedrawLine >= 0) {
+            std::fprintf(stderr, "Repaint fallback: partial request rejected; drawing full window\n");
+        }
         partialRedrawLine = -1;
         draw();
     }
     partialRedrawCaret = false;
+    partialRedrawPanel = PanelRedraw::NoPanel;
     lastFrameMs = elapsed(frameStart);
     dirty = false;
+    if (rendererBackend() == RendererBackend::Software) redrawSoftwareStatusBar();
     return true;
 }
 

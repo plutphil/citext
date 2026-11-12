@@ -36,6 +36,7 @@ void Editor::copyTerminalSelection() {
 }
 
 void Editor::updateTerminalSelection(int x, int y) {
+    partialRedrawPanel = extraTerminalSessionActive ? PanelRedraw::ExtraTerminal : PanelRedraw::Terminal;
     int outputTop = terminalOutputTop();
     int panelBottom = terminalOutputBottom();
     const Glyph* glyphs = terminalGlyphCache(activeTerminalFontSize());

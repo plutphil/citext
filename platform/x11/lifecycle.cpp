@@ -147,6 +147,7 @@ int Editor::run() {
         }
         XEvent event;
         XNextEvent(display, &event);
+        partialRedrawPanel = PanelRedraw::NoPanel;
         if (event.type == MotionNotify) {
             XEvent latest;
             while (XCheckTypedWindowEvent(display, window, MotionNotify, &latest)) event = latest;

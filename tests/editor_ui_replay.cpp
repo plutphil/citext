@@ -43,9 +43,22 @@ struct EditorTestAccess {
             editor.dirty = true;
             require(editor.renderIfDirty(), "initial caret frame should render");
             require(!editor.caretBackground.pixels.empty(), "visible caret should cache its background");
+            const auto priorStatusFrame = std::vector<unsigned int>(editor.softwarePixels,
+                editor.softwarePixels + size_t(editor.width) * editor.height);
+            editor.lastFrameMs = 12.5;
+            editor.redrawSoftwareStatusBar();
+            const int statusTop = editor.height - editor.statusBarHeight();
+            const auto statusUpdatedFrame = std::vector<unsigned int>(editor.softwarePixels,
+                editor.softwarePixels + size_t(editor.width) * editor.height);
+            require(std::equal(priorStatusFrame.begin(), priorStatusFrame.begin() + size_t(statusTop) * editor.width,
+                               statusUpdatedFrame.begin()), "status refresh should leave the rest of the frame untouched");
+            require(!std::equal(priorStatusFrame.begin() + size_t(statusTop) * editor.width,
+                                priorStatusFrame.end(), statusUpdatedFrame.begin() + size_t(statusTop) * editor.width),
+                    "status refresh should update the status pixels");
+            editor.lastFrameMs = 0;
+            editor.redrawSoftwareStatusBar();
             const auto visible = std::vector<unsigned int>(editor.softwarePixels,
                 editor.softwarePixels + size_t(editor.width) * editor.height);
-            editor.lastFrameMs = 0;
             editor.caretVisible = false;
             editor.drawCaretLine();
             require(!editor.dirty && editor.lastFrameMs == 0, "blinking should not render a full frame");
@@ -53,13 +66,13 @@ struct EditorTestAccess {
                 editor.softwarePixels + size_t(editor.width) * editor.height);
             require(hidden != visible, "hiding the caret should update its pixels");
             editor.draw();
-            require(std::equal(hidden.begin(), hidden.end(), editor.softwarePixels),
+            require(std::equal(hidden.begin(), hidden.begin() + size_t(statusTop) * editor.width, editor.softwarePixels),
                 "cached caret background should match a full redraw over selected text");
             editor.caretVisible = true;
             editor.setDebugRedraw(wrapped);
             editor.drawCaretLine();
             editor.setDebugRedraw(false);
-            require(std::equal(visible.begin(), visible.end(), editor.softwarePixels),
+            require(std::equal(visible.begin(), visible.begin() + size_t(statusTop) * editor.width, editor.softwarePixels),
                 "showing the caret should restore the frame without leaving debug pink pixels");
 
             editor.clearSelection();
@@ -73,7 +86,7 @@ struct EditorTestAccess {
                 editor.softwarePixels + size_t(editor.width) * editor.height);
             editor.lastFrameMs = 0;
             editor.draw();
-            require(std::equal(moved.begin(), moved.end(), editor.softwarePixels),
+            require(std::equal(moved.begin(), moved.begin() + size_t(statusTop) * editor.width, editor.softwarePixels),
                 "caret-only movement should match a full redraw at the old and new positions");
             editor.dirty = true;
             editor.handleKey({EditorKey::Right, false, false, false, ""});
@@ -95,8 +108,50 @@ struct EditorTestAccess {
             editor.softwarePixels + size_t(editor.width) * editor.height);
         editor.lastFrameMs = 0;
         editor.draw();
-        require(std::equal(edited.begin(), edited.end(), editor.softwarePixels),
+        const size_t contentPixels = size_t(editor.height - editor.statusBarHeight()) * editor.width;
+        require(std::equal(edited.begin(), edited.begin() + contentPixels, editor.softwarePixels),
             "partial line edits should preserve right-side pane pixels and match a full redraw");
+
+        const auto savedTerminalOutput = editor.terminalOutput;
+        const auto savedTerminalColors = editor.terminalOutputColors;
+        const size_t savedTerminalScroll = editor.terminalScroll;
+        const bool savedTerminalVisible = editor.terminalVisible;
+        editor.terminalVisible = true;
+        editor.terminalScroll = 0;
+        editor.terminalOutput.assign(24, "panel content before partial redraw");
+        editor.terminalOutputColors.clear();
+        editor.dirty = true;
+        require(editor.renderIfDirty(), "terminal panel baseline should render");
+        const auto terminalBefore = std::vector<unsigned int>(editor.softwarePixels,
+            editor.softwarePixels + size_t(editor.width) * editor.height);
+        editor.terminalOutput.assign(24, "panel content after partial redraw");
+        editor.partialRedrawPanel = Editor::PanelRedraw::Terminal;
+        editor.dirty = true;
+        require(editor.renderIfDirty(), "terminal panel should render independently");
+        const int terminalLeft = editor.editorContentLeft();
+        const int terminalTop = editor.editorContentBottom();
+        const int terminalRight = editor.editorContentRight();
+        const int terminalBottom = editor.explorerContentBottom();
+        const int statusTop = editor.height - editor.statusBarHeight();
+        bool terminalPixelsChanged = false;
+        bool outsideTerminalUnchanged = true;
+        for (int y = 0; y < statusTop; ++y) {
+            for (int x = 0; x < editor.width; ++x) {
+                const size_t index = size_t(y) * editor.width + size_t(x);
+                const bool inTerminal = x >= terminalLeft && x < terminalRight &&
+                                        y >= terminalTop && y < terminalBottom;
+                if (inTerminal) terminalPixelsChanged |= terminalBefore[index] != editor.softwarePixels[index];
+                else outsideTerminalUnchanged &= terminalBefore[index] == editor.softwarePixels[index];
+            }
+        }
+        require(terminalPixelsChanged, "terminal content change should update panel pixels");
+        require(outsideTerminalUnchanged, "terminal redraw should not update pixels outside its panel");
+        editor.terminalOutput = savedTerminalOutput;
+        editor.terminalOutputColors = savedTerminalColors;
+        editor.terminalScroll = savedTerminalScroll;
+        editor.terminalVisible = savedTerminalVisible;
+        editor.dirty = true;
+        require(editor.renderIfDirty(), "restored terminal panel should render");
         editor.lineWrap = originalWrap;
         editor.lineNumbers = originalNumbers;
         editor.highlightLine = originalHighlight;
@@ -780,6 +835,7 @@ struct EditorTestAccess {
         editor.lastFrameMs = 0.0;
         editor.partialRedrawLine = -1;
         editor.partialRedrawCaret = false;
+        editor.partialRedrawPanel = Editor::PanelRedraw::NoPanel;
         editor.dirty = true;
         require(editor.renderIfDirty(), "software frame should render");
     }

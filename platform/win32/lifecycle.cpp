@@ -137,6 +137,7 @@ int Editor::run() {
             }
             partialRedrawLine = -1;
             partialRedrawCaret = false;
+            partialRedrawPanel = PanelRedraw::NoPanel;
             bool control = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
             bool shift = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
             bool alt = (GetKeyState(VK_MENU) & 0x8000) != 0;

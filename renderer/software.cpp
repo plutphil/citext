@@ -15,6 +15,48 @@ void Editor::endSoftwareFrame() {
     presentSoftware();
 }
 
+bool Editor::redrawSoftwarePanel(PanelRedraw panel) {
+    if (!softwarePixels || mode != Mode::Normal || menuOpen >= 0 || terminalMode) return false;
+    int left = 0, top = 0, panelWidth = 0, panelHeight = 0;
+    switch (panel) {
+        case PanelRedraw::Explorer:
+            if (!explorerVisible) return false;
+            left = explorerPanelLeftPx();
+            top = menuBarHeight();
+            panelWidth = explorerWidthPx();
+            panelHeight = explorerContentBottom() - top;
+            break;
+        case PanelRedraw::Terminal:
+            if (!terminalVisible) return false;
+            left = editorContentLeft();
+            top = editorContentBottom();
+            panelWidth = editorContentRight() - left;
+            panelHeight = explorerContentBottom() - top;
+            break;
+        case PanelRedraw::ExtraTerminal:
+            if (!threeColumnLayout) return false;
+            left = editorContentRight();
+            top = menuBarHeight();
+            panelWidth = extraTerminalWidthPx();
+            panelHeight = explorerContentBottom() - top;
+            break;
+        default:
+            return false;
+    }
+    if (panelWidth <= 0 || panelHeight <= 0) return false;
+    drawDockedPanels(panel);
+    presentSoftware(left, top, panelWidth, panelHeight);
+    return true;
+}
+
+void Editor::redrawSoftwareStatusBar() {
+    const int barHeight = statusBarHeight();
+    if (!softwarePixels || barHeight <= 0 || mode != Mode::Normal) return;
+    const int top = height - barHeight;
+    drawStatusBar();
+    presentSoftware(0, top, width, barHeight);
+}
+
 void Editor::presentSoftware(int x, int y, int w, int h) {
     if (!ensureSoftwareImage()) return;
     if (w <= 0 || h <= 0) {
@@ -29,6 +71,7 @@ void Editor::presentSoftware(int x, int y, int w, int h) {
     w = right - left;
     h = bottom - top;
     if (w == 0 || h == 0) return;
+    std::fprintf(stderr, "Repaint area: software x=%d y=%d w=%d h=%d\n", left, top, w, h);
     if (debugRedraw) {
         std::vector<unsigned int> saved(size_t(w) * h);
         for (int row = 0; row < h; ++row)

@@ -7,6 +7,7 @@ bool Editor::handleTerminalKey(const EditorKeyEvent& event) {
     EditorKey key = event.key;
     bool control = event.control;
     bool shift = event.shift;
+    partialRedrawPanel = extraTerminalSessionActive ? PanelRedraw::ExtraTerminal : PanelRedraw::Terminal;
     dirty = true;
     if (control && shift && key == static_cast<EditorKey>('C')) {
         copyTerminalSelection();
