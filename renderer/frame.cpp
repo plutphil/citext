@@ -111,6 +111,8 @@ bool Editor::renderIfDirty() {
     } else if (rendererBackend() == RendererBackend::OpenGL && partialRedrawLine >= 0 &&
         redrawOpenGLLine(size_t(partialRedrawLine))) {
         partialRedrawLine = -1;
+    } else if (rendererBackend() == RendererBackend::OpenGL && partialRedrawEditor &&
+        redrawOpenGLEditor()) {
 #endif
     } else {
         if (partialRedrawPanel != PanelRedraw::NoPanel || partialRedrawCaret || partialRedrawLine >= 0 ||

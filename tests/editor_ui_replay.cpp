@@ -80,6 +80,7 @@ struct EditorTestAccess {
             editor.dirty = false;
             require(editor.handleKey({EditorKey::Right, false, false, false, ""}), "caret movement should be handled");
             require(editor.partialRedrawCaret, "same-row movement should request caret-only redraw");
+            require(editor.partialRedrawEditor, "same-row movement should have a viewport fallback");
             editor.lastFrameMs = 0;
             require(editor.renderIfDirty(), "caret-only movement should render");
             const auto moved = std::vector<unsigned int>(editor.softwarePixels,
@@ -145,6 +146,27 @@ struct EditorTestAccess {
         }
         require(viewportPixelsChanged, "wrapped edit should update editor viewport pixels");
         require(outsideViewportUnchanged, "wrapped edit should preserve pixels outside the editor viewport");
+
+        editor.lineWrap = false;
+        editor.lines.assign(100, "navigation line");
+        editor.cursorLine = editor.cursorColumn = editor.scroll = 0;
+        editor.horizontalScroll = 0;
+        editor.dirty = true;
+        require(editor.renderIfDirty(), "navigation baseline should render");
+        require(editor.handleKey({EditorKey::Down, false, false, false, ""}),
+            "down arrow should move the caret");
+        require(editor.partialRedrawEditor && !editor.partialRedrawCaret,
+            "moving between document rows should request an editor-viewport redraw");
+        require(editor.renderIfDirty(), "row-changing arrow movement should redraw the editor viewport");
+
+        editor.cursorLine = editor.cursorColumn = 0;
+        editor.scroll = 0;
+        editor.dirty = true;
+        require(editor.renderIfDirty(), "scroll baseline should render");
+        editor.handleButtonPress({editor.editorContentLeft() + 20, editor.editorContentTop() + 20, 5});
+        require(editor.scroll == 3 && editor.partialRedrawEditor,
+            "mouse-wheel scrolling should request an editor-viewport redraw");
+        require(editor.renderIfDirty(), "mouse-wheel scrolling should redraw only the editor viewport");
 
         const auto savedTerminalOutput = editor.terminalOutput;
         const auto savedTerminalColors = editor.terminalOutputColors;

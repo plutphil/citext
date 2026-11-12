@@ -161,6 +161,7 @@ bool Editor::handleKey(const EditorKeyEvent& event) {
             cursorLine == previousLine && scroll == previousScroll &&
             horizontalScroll == previousHorizontalScroll &&
             visualRowForPosition(cursorLine, cursorColumn) == visualRowForPosition(previousLine, previousColumn);
+        if (!wasDirty) partialRedrawEditor = true;
         dirty = true;
         return true;
     }

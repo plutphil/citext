@@ -179,6 +179,7 @@ private:
     bool redrawSoftwareLine(size_t row);
     bool redrawSoftwareEditor();
     bool redrawOpenGLLine(size_t row);
+    bool redrawOpenGLEditor();
     void draw();
     void drawEditorContents();
     void drawLine(size_t row, bool& blockComment, size_t visualRow = static_cast<size_t>(-1),

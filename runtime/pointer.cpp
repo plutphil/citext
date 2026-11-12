@@ -97,6 +97,7 @@ Editor::PointerCursor Editor::pointerCursorAt(int x, int y) const {
 }
 
 void Editor::handlePointerMove(int x, int y) {
+    const bool wasDirty = dirty;
     partialRedrawPanel = PanelRedraw::NoPanel;
     updatePointerCursor(x, y);
     updateTabCloseHover(x, y);
@@ -115,6 +116,7 @@ void Editor::handlePointerMove(int x, int y) {
         int position = std::clamp(x - horizontalScrollbarTrackLeft() - horizontalScrollbarGrabOffset, 0, travel);
         horizontalScroll = maxHorizontalScroll()
             ? int(std::lround(double(position) / travel * maxHorizontalScroll())) : 0;
+        if (!wasDirty) partialRedrawEditor = true;
         dirty = true;
     } else if (draggingScrollbar) {
         int top = editorContentTop() + 4;
@@ -123,6 +125,7 @@ void Editor::handlePointerMove(int x, int y) {
         int travel = std::max(1, track - thumb);
         int position = std::clamp(y - top - scrollbarGrabOffset, 0, travel);
         scroll = size_t(std::lround(double(position) / travel * maxScroll()));
+        if (!wasDirty) partialRedrawEditor = true;
         dirty = true;
     } else if (draggingTerminalScrollbar && draggingExtraTerminalScrollbar) {
         withExtraTerminalSession([&] {

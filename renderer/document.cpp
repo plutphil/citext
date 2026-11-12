@@ -434,6 +434,46 @@ bool Editor::redrawSoftwareEditor() {
     return true;
 }
 
+bool Editor::redrawOpenGLEditor() {
+#if EDITOR_ENABLE_OPENGL && !defined(_WIN32)
+    if (!glReady || mode != Mode::Normal || menuOpen >= 0 || terminalMode) return false;
+    if (!glXMakeCurrent(display, window, context)) return false;
+    const int left = editorContentLeft();
+    const int top = editorContentTop();
+    const int right = editorContentRight();
+    const int bottom = editorContentBottom();
+    if (right <= left || bottom <= top) return false;
+    std::fprintf(stderr, "Repaint area: editor viewport x=%d y=%d w=%d h=%d backend=OpenGL\n",
+        left, top, right - left, bottom - top);
+
+    glDrawBuffer(GL_FRONT);
+    glEnable(GL_SCISSOR_TEST);
+    glScissor(left, height - bottom, right - left, bottom - top);
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    glOrtho(0, width, height, 0, -1, 1);
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+
+    if (debugRedraw) {
+        glDisable(GL_TEXTURE_2D);
+        drawRect(float(left), float(top), float(right - left), float(bottom - top), 1.f, 0.f, 0.65f);
+        glFlush();
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+    }
+
+    glDisable(GL_TEXTURE_2D);
+    drawRect(float(left), float(top), float(right - left), float(bottom - top), 0.f, 0.f, 0.f);
+    drawEditorContents();
+    glFlush();
+    glDisable(GL_SCISSOR_TEST);
+    glDrawBuffer(GL_BACK);
+    return true;
+#else
+    return false;
+#endif
+}
+
 bool Editor::redrawOpenGLLine(size_t row) {
 #if EDITOR_ENABLE_OPENGL && !defined(_WIN32)
     if (!glReady || lineWrap || row >= lines.size() || row < scroll ||

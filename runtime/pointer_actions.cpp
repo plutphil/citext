@@ -7,6 +7,7 @@
 using namespace std::chrono;
 
 void Editor::handleButtonPress(const EditorPointerEvent& event) {
+    const bool wasDirty = dirty;
     partialRedrawPanel = PanelRedraw::NoPanel;
     if (mode != Mode::Normal) {
         handleModalClick(event);
@@ -64,11 +65,13 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
             int delta = std::max(1, fontSize * 3 / 2);
             horizontalScroll = std::clamp(horizontalScroll + (event.button == 4 ? -delta : delta),
                                            0, maxHorizontalScroll());
+            if (!wasDirty) partialRedrawEditor = true;
             dirty = true;
         } else {
             size_t delta = 3;
             scroll = event.button == 4 ? (scroll > delta ? scroll - delta : 0)
                                              : std::min(maxScroll(), scroll + delta);
+            if (!wasDirty) partialRedrawEditor = true;
             dirty = true;
         }
         return;
@@ -261,6 +264,7 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
                 int position = std::clamp(event.x - horizontalTrackLeft - thumbWidth / 2, 0, travel);
                 horizontalScroll = int(std::lround(double(position) / travel * maxHorizontalScroll()));
             }
+            if (!wasDirty) partialRedrawEditor = true;
             dirty = true;
         }
         return;
@@ -280,6 +284,7 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
                 int position = std::clamp(event.y - top - thumb / 2, 0, travel);
                 scroll = size_t(std::lround(double(position) / travel * maxScroll()));
             }
+            if (!wasDirty) partialRedrawEditor = true;
             dirty = true;
         }
         return;
