@@ -8,6 +8,7 @@ void Editor::draw() {
     const bool measureSoftwareFrame = rendererBackend() == RendererBackend::Software && benchmarkTimings;
     const auto softwareDrawStart = measureSoftwareFrame ? Clock::now() : Clock::time_point{};
     if (!beginRendererFrame()) return;
+    if (!terminalMode) {
     scroll = std::min(scroll, maxScroll());
     bool blockComment = false;
     if (!lineWrap) {
@@ -42,10 +43,13 @@ void Editor::draw() {
     drawScrollbar();
     drawStatusBar();
     if (caretVisible && menuOpen < 0) drawCaret();
+    }
     drawDockedPanels();
-    drawTabs();
-    drawMenus();
-    drawModal();
+    if (!terminalMode) {
+        drawTabs();
+        drawMenus();
+        drawModal();
+    }
     if (measureSoftwareFrame) {
         lastSoftwareDrawMs = elapsed(softwareDrawStart);
         auto presentStart = Clock::now();

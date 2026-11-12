@@ -91,7 +91,7 @@ void Editor::handleButtonPress(const EditorPointerEvent& event) {
         extraTerminalFocused = false;
         return;
     }
-    if (menuOpen < 0 && terminalVisible && std::abs(event.y - editorContentBottom()) <= scaleUi(5) &&
+    if (!terminalMode && menuOpen < 0 && terminalVisible && std::abs(event.y - editorContentBottom()) <= scaleUi(5) &&
         event.x >= editorContentLeft() && event.x < editorContentRight() - scrollbarWidthPx()) {
         draggingTerminalSplitter = true;
         terminalFocused = false;

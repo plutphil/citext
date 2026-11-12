@@ -7,6 +7,7 @@
 int main(int argc, char** argv) {
     bool x11Only = false;
     bool fullscreen = false;
+    bool terminalMode = false;
     bool benchmark = false;
     bool benchmarkGL = false;
     bool rendererExplicit = false;
@@ -20,6 +21,7 @@ int main(int argc, char** argv) {
             rendererExplicit = true;
         }
         else if (argument == "--fullscreen") fullscreen = true;
+        else if (argument == "--terminal") terminalMode = true;
         else if (argument == "--benchmark") {
             if (++i >= argc) {
                 std::fprintf(stderr, "--benchmark requires x11 or gl\n");
@@ -51,7 +53,7 @@ int main(int argc, char** argv) {
             }
             screenshotPath = argv[i];
         } else if (argument == "--help") {
-            std::printf("Usage: citetext [--x11-only] [--fullscreen] [file]\n"
+            std::printf("Usage: citetext [--x11-only] [--fullscreen] [--terminal] [file]\n"
                         "       citetext --benchmark x11|gl [--fullscreen] [--frames N] [--screenshot file.ppm] [file]\n");
             return 0;
         } else if (!path) path = argv[i];
@@ -69,7 +71,8 @@ int main(int argc, char** argv) {
 #endif
     lazy_editor::Editor editor(path,
                                x11Only ? RendererBackend::Software : RendererBackend::OpenGL,
-                               fullscreen, rendererExplicit, path == nullptr && !benchmark);
+                               fullscreen, rendererExplicit, path == nullptr && !benchmark && !terminalMode,
+                               terminalMode);
     if (benchmark) return editor.runBenchmark(frames, screenshotPath);
     if (!editor.initializeWindow()) return 1;
     return editor.run();

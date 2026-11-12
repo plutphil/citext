@@ -33,7 +33,7 @@ Editor::PointerCursor Editor::pointerCursorAt(int x, int y) const {
     if (draggingExplorerSplitter || (menuOpen < 0 && explorerVisible &&
         std::abs(x - explorerSplitterX()) <= scaleUi(5) && y >= menuBarHeight() && y < explorerContentBottom()))
         return PointerCursor::ResizeHorizontal;
-    if (draggingTerminalSplitter || (menuOpen < 0 && terminalVisible &&
+    if (draggingTerminalSplitter || (!terminalMode && menuOpen < 0 && terminalVisible &&
         std::abs(y - editorContentBottom()) <= scaleUi(5) && x >= editorContentLeft() &&
         x < editorContentRight() - scrollbarWidthPx()))
         return PointerCursor::ResizeVertical;

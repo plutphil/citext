@@ -12,7 +12,8 @@ public:
                     RendererBackend backend = RendererBackend::OpenGL,
                     bool fullscreen = false,
                     bool backendExplicit = true,
-                    bool restoreLastFile = false);
+                    bool restoreLastFile = false,
+                    bool terminalMode = false);
     ~Editor();
 
     Editor(const Editor&) = delete;

@@ -4,12 +4,12 @@
 
 int Editor::scaleUi(int value) const { return std::max(1, (value * uiZoomPercent + 50) / 100); }
 int Editor::textPaddingPx() const { return (textPadding * uiZoomPercent + 50) / 100; }
-int Editor::menuBarHeight() const { return scaleUi(kMenuBarHeight); }
-int Editor::statusBarHeight() const { return scaleUi(kStatusBarHeight); }
+int Editor::menuBarHeight() const { return terminalMode ? 0 : scaleUi(kMenuBarHeight); }
+int Editor::statusBarHeight() const { return terminalMode ? 0 : scaleUi(kStatusBarHeight); }
 int Editor::scrollbarWidthPx() const { return scaleUi(scrollbarWidth); }
 int Editor::menuItemHeightPx() const { return scaleUi(menuItemHeight); }
 int Editor::menuWidthPx() const { return scaleUi(menuWidth); }
-int Editor::tabBarHeight() const { return scaleUi(kTabBarHeight); }
+int Editor::tabBarHeight() const { return terminalMode ? 0 : scaleUi(kTabBarHeight); }
 int Editor::tabNavigationWidth() const {
     int available = std::max(scaleUi(1), editorContentRight() - editorContentLeft());
     int tabWidth = std::max(scaleUi(80), std::min(scaleUi(180), available / 3));
@@ -32,7 +32,10 @@ int Editor::maxTerminalHeightPx() const {
     return std::max(scaleUi(80), height - statusBarHeight() - editorContentTop() - scaleUi(80));
 }
 int Editor::explorerWidthPx() const { return explorerVisible ? std::clamp(scaleUi(explorerWidth), scaleUi(140), maxExplorerWidthPx()) : 0; }
-int Editor::terminalHeightPx() const { return terminalVisible ? std::clamp(scaleUi(terminalHeight), scaleUi(80), maxTerminalHeightPx()) : 0; }
+int Editor::terminalHeightPx() const {
+    if (terminalMode) return height;
+    return terminalVisible ? std::clamp(scaleUi(terminalHeight), scaleUi(80), maxTerminalHeightPx()) : 0;
+}
 int Editor::explorerPanelLeftPx() const { return explorerOnRight ? width - explorerWidthPx() : 0; }
 int Editor::explorerSplitterX() const { return explorerOnRight ? explorerPanelLeftPx() : explorerWidthPx(); }
 int Editor::editorContentLeft() const { return explorerOnRight ? 0 : explorerWidthPx(); }
@@ -82,9 +85,10 @@ size_t Editor::terminalLineCount() const {
     return count;
 }
 int Editor::terminalOutputTop() const {
+    if (terminalMode) return scaleUi(8);
     return (extraTerminalSessionActive ? menuBarHeight() : editorContentBottom()) + scaleUi(32);
 }
-int Editor::terminalOutputBottom() const { return explorerContentBottom() - scaleUi(6); }
+int Editor::terminalOutputBottom() const { return terminalMode ? height - scaleUi(8) : explorerContentBottom() - scaleUi(6); }
 int Editor::terminalColumns() const {
     int paneWidth = extraTerminalSessionActive ? extraTerminalWidthPx() : editorContentRight() - editorContentLeft();
     return std::clamp((paneWidth - scrollbarWidthPx() - scaleUi(24)) /

@@ -46,7 +46,7 @@ bool editorTextEventFromNativeMessage(UINT message, WPARAM wParam, bool control,
 class Editor {
 public:
     explicit Editor(const char* path, bool x11Only = false, bool fullscreen = false,
-                    bool backendExplicit = true, bool restoreLastFile = false);
+                    bool backendExplicit = true, bool restoreLastFile = false, bool terminalMode = false);
     ~Editor();
     bool initializeWindow();
     void updateWindowTitle();
@@ -451,6 +451,7 @@ private:
     size_t terminalSelectionEndLine = 0, terminalSelectionEndColumn = 0;
     bool dirty = true, glReady = false, softwareReady = false, x11Only = false, benchmarkTimings = false;
     bool fullscreen = false;
+    bool terminalMode = false;
     bool lastDirectPixelPath = false;
 #ifndef _WIN32
     bool imageUsesShm = false;

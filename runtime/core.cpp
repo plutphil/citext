@@ -28,10 +28,17 @@ std::filesystem::path preferencesFilePath() {
 
 }  // namespace
 
-Editor::Editor(const char* path, bool softwareOnly, bool useFullscreen, bool backendExplicit, bool restoreLastFile)
-    : filePath(path ? path : ""), x11Only(softwareOnly), fullscreen(useFullscreen) {
+Editor::Editor(const char* path, bool softwareOnly, bool useFullscreen, bool backendExplicit, bool restoreLastFile,
+               bool terminalMode)
+    : filePath(path ? path : ""), x11Only(softwareOnly), fullscreen(useFullscreen), terminalMode(terminalMode) {
     start = Clock::now();
     loadPreferences(backendExplicit, restoreLastFile);
+    if (terminalMode) {
+        explorerVisible = false;
+        threeColumnLayout = false;
+        terminalVisible = true;
+        terminalFocused = true;
+    }
 #if !EDITOR_ENABLE_OPENGL
     x11Only = true;
 #endif

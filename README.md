@@ -116,7 +116,7 @@ cmake --build build --parallel
 ctest --test-dir build --output-on-failure
 ```
 
-Run the editor with `./build/citetext`. The benchmark executable is `./build/bench`.
+Run the editor with `./build/citetext`, or start a full-window interactive terminal with `./build/citetext --terminal`. The benchmark executable is `./build/bench`.
 
 The editor opens with a full-height file explorer beside the editor and a terminal below the editor column. Use `File > Open Folder...` to set the workspace root; the expandable explorer stays within that folder, and the workspace is remembered between launches. Drag either divider to resize its pane. Files open in editor tabs, which retain their buffer and cursor state while switching. On Linux, the terminal runs a persistent interactive Bash session in the workspace, loads the user's Bash configuration for completion and aliases, renders ANSI foreground colors, and supports basic full-screen TUIs with cursor addressing and alternate screens. Windows retains one-shot command execution.
 

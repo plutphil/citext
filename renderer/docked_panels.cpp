@@ -60,19 +60,22 @@ void Editor::drawDockedPanels() {
 
     if (terminalVisible || drawingExtraTerminalPanel) {
         int left = drawingExtraTerminalPanel ? editorContentRight() : editorContentLeft();
-        int top = drawingExtraTerminalPanel ? menuBarHeight() : editorContentBottom();
-        int panelHeight = drawingExtraTerminalPanel ? explorerContentBottom() - top : terminalHeightPx();
+        int top = drawingExtraTerminalPanel ? menuBarHeight() : (terminalMode ? 0 : editorContentBottom());
+        int panelHeight = drawingExtraTerminalPanel ? explorerContentBottom() - top
+            : (terminalMode ? height : terminalHeightPx());
         int panelWidth = drawingExtraTerminalPanel ? extraTerminalWidthPx()
             : std::max(1, editorContentRight() - left);
-        drawRect(float(left), float(top), float(panelWidth), float(panelHeight), 0.07f, 0.08f, 0.10f);
-        if (drawingExtraTerminalPanel)
-            drawRect(float(left), float(top), float(scaleUi(2)), float(panelHeight), 0.24f, 0.27f, 0.30f);
-        drawRect(float(left), float(top), float(panelWidth), float(scaleUi(2)),
-             drawingExtraTerminalPanel && extraTerminalFocused ? 0.38f : 0.24f,
-             drawingExtraTerminalPanel && extraTerminalFocused ? 0.67f : 0.27f,
-             drawingExtraTerminalPanel && extraTerminalFocused ? 0.74f : 0.30f);
-        drawText(drawingExtraTerminalPanel ? "TERMINAL 2" : "TERMINAL",
-             float(left + scaleUi(10)), float(top + uiAscent + scaleUi(8)), fg[0], fg[1], fg[2]);
+           drawRect(float(left), float(top), float(panelWidth), float(panelHeight), 0.07f, 0.08f, 0.10f);
+           if (!terminalMode) {
+              if (drawingExtraTerminalPanel)
+                 drawRect(float(left), float(top), float(scaleUi(2)), float(panelHeight), 0.24f, 0.27f, 0.30f);
+              drawRect(float(left), float(top), float(panelWidth), float(scaleUi(2)),
+                  drawingExtraTerminalPanel && extraTerminalFocused ? 0.38f : 0.24f,
+                  drawingExtraTerminalPanel && extraTerminalFocused ? 0.67f : 0.27f,
+                  drawingExtraTerminalPanel && extraTerminalFocused ? 0.74f : 0.30f);
+              drawText(drawingExtraTerminalPanel ? "TERMINAL 2" : "TERMINAL",
+                  float(left + scaleUi(10)), float(top + uiAscent + scaleUi(8)), fg[0], fg[1], fg[2]);
+           }
           const int terminalSize = activeTerminalFontSize();
           if (!ensureTerminalFontCache(terminalSize)) return;
           const Glyph* terminalGlyphs = terminalGlyphCache(terminalSize);
