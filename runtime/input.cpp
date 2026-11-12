@@ -8,6 +8,7 @@ bool Editor::handleKey(const EditorKeyEvent& event) {
     partialRedrawPanel = PanelRedraw::NoPanel;
     partialRedrawCaret = false;
     partialRedrawLine = -1;
+    partialRedrawEditor = false;
     const size_t previousScroll = scroll;
     int previousHorizontalScroll = horizontalScroll;
     caretVisible = true;
@@ -227,6 +228,7 @@ bool Editor::handleKey(const EditorKeyEvent& event) {
         horizontalScroll == previousHorizontalScroll && scroll <= caretVisualRow &&
         caretVisualRow < scroll + size_t(visibleRows()))
         partialRedrawLine = int(cursorLine);
+    if (partialRedrawLine < 0) partialRedrawEditor = true;
     dirty = true;
     return true;
 }

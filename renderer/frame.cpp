@@ -105,13 +105,16 @@ bool Editor::renderIfDirty() {
     } else if (rendererBackend() == RendererBackend::Software && partialRedrawLine >= 0 &&
         redrawSoftwareLine(size_t(partialRedrawLine))) {
         partialRedrawLine = -1;
+    } else if (rendererBackend() == RendererBackend::Software && partialRedrawEditor &&
+        redrawSoftwareEditor()) {
 #if EDITOR_ENABLE_OPENGL && !defined(_WIN32)
     } else if (rendererBackend() == RendererBackend::OpenGL && partialRedrawLine >= 0 &&
         redrawOpenGLLine(size_t(partialRedrawLine))) {
         partialRedrawLine = -1;
 #endif
     } else {
-        if (partialRedrawPanel != PanelRedraw::NoPanel || partialRedrawCaret || partialRedrawLine >= 0) {
+        if (partialRedrawPanel != PanelRedraw::NoPanel || partialRedrawCaret || partialRedrawLine >= 0 ||
+            partialRedrawEditor) {
             std::fprintf(stderr, "Repaint fallback: partial request rejected; drawing full window\n");
         }
         partialRedrawLine = -1;
@@ -119,6 +122,7 @@ bool Editor::renderIfDirty() {
     }
     partialRedrawCaret = false;
     partialRedrawPanel = PanelRedraw::NoPanel;
+    partialRedrawEditor = false;
     lastFrameMs = elapsed(frameStart);
     dirty = false;
     if (rendererBackend() == RendererBackend::Software) redrawSoftwareStatusBar();

@@ -13,6 +13,36 @@ void Editor::draw() {
     const auto softwareDrawStart = measureSoftwareFrame ? Clock::now() : Clock::time_point{};
     if (!beginRendererFrame()) return;
     if (!terminalMode) {
+        drawEditorContents();
+        drawStatusBar();
+    }
+    drawDockedPanels();
+    if (!terminalMode) {
+        drawTabs();
+        drawMenus();
+        drawModal();
+    }
+    if (measureSoftwareFrame) {
+        lastSoftwareDrawMs = elapsed(softwareDrawStart);
+        auto presentStart = Clock::now();
+        endRendererFrame();
+        lastSoftwarePresentMs = elapsed(presentStart);
+    } else {
+        endRendererFrame();
+    }
+    if (!firstPaintLogged) {
+        firstPaintLogged = true;
+    #ifdef _WIN32
+        const char* rendererName = rendererBackend() == RendererBackend::Software ? "software" : "GL";
+    #else
+        const char* rendererName = rendererBackend() == RendererBackend::Software ? "X11 software" : "GL";
+    #endif
+        std::printf("First frame presented: %.3f ms after window shown; %s/cache init %.3f ms\n",
+                elapsed(windowShownAt), rendererName, rendererInitDuration);
+    }
+}
+
+void Editor::drawEditorContents() {
     scroll = std::min(scroll, maxScroll());
     bool blockComment = false;
     if (!lineWrap) {
@@ -45,33 +75,7 @@ void Editor::draw() {
     }
 
     drawScrollbar();
-    drawStatusBar();
     if (menuOpen < 0) drawCaret();
-    }
-    drawDockedPanels();
-    if (!terminalMode) {
-        drawTabs();
-        drawMenus();
-        drawModal();
-    }
-    if (measureSoftwareFrame) {
-        lastSoftwareDrawMs = elapsed(softwareDrawStart);
-        auto presentStart = Clock::now();
-        endRendererFrame();
-        lastSoftwarePresentMs = elapsed(presentStart);
-    } else {
-        endRendererFrame();
-    }
-    if (!firstPaintLogged) {
-        firstPaintLogged = true;
-    #ifdef _WIN32
-        const char* rendererName = rendererBackend() == RendererBackend::Software ? "software" : "GL";
-    #else
-        const char* rendererName = rendererBackend() == RendererBackend::Software ? "X11 software" : "GL";
-    #endif
-        std::printf("First frame presented: %.3f ms after window shown; %s/cache init %.3f ms\n",
-                elapsed(windowShownAt), rendererName, rendererInitDuration);
-    }
 }
 
 void Editor::drawCaretLine() {
@@ -407,6 +411,26 @@ bool Editor::redrawSoftwareLine(size_t row) {
     drawLine(row, blockComment);
     if (cursorLine == row) drawCaret();
     presentSoftware(contentLeft, top, contentWidth, lineHeight);
+    return true;
+}
+
+bool Editor::redrawSoftwareEditor() {
+    if (!softwarePixels || mode != Mode::Normal || menuOpen >= 0 || terminalMode) return false;
+    const int left = editorContentLeft();
+    const int top = editorContentTop();
+    const int right = editorContentRight();
+    const int bottom = editorContentBottom();
+    if (right <= left || bottom <= top) return false;
+
+    fillSoftwareRect(left, top, right - left, bottom - top, 0.f, 0.f, 0.f);
+    const int horizontalTop = horizontalScrollbarTop();
+    const int horizontalHeight = horizontalScrollbarHeight();
+    if (horizontalHeight > 0)
+        fillSoftwareRect(left, horizontalTop, right - left, horizontalHeight, 0.f, 0.f, 0.f);
+    drawEditorContents();
+    presentSoftware(left, top, right - left, bottom - top);
+    if (horizontalHeight > 0)
+        presentSoftware(left, horizontalTop, right - left, horizontalHeight);
     return true;
 }
 

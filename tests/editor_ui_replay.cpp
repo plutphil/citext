@@ -112,6 +112,40 @@ struct EditorTestAccess {
         require(std::equal(edited.begin(), edited.begin() + contentPixels, editor.softwarePixels),
             "partial line edits should preserve right-side pane pixels and match a full redraw");
 
+        editor.lineWrap = true;
+        editor.cursorLine = 0;
+        editor.cursorColumn = 2;
+        editor.scroll = 0;
+        editor.horizontalScroll = 0;
+        editor.dirty = true;
+        require(editor.renderIfDirty(), "wrapped editor baseline should render");
+        const auto wrappedBefore = std::vector<unsigned int>(editor.softwarePixels,
+            editor.softwarePixels + size_t(editor.width) * editor.height);
+        editor.handleKey({EditorKey::Unknown, false, false, false, "x"});
+        require(editor.partialRedrawEditor && editor.partialRedrawLine < 0,
+            "wrapped edits should request an editor-viewport redraw");
+        require(editor.renderIfDirty(), "wrapped editor viewport should render");
+        const int editorLeft = editor.editorContentLeft();
+        const int editorTop = editor.editorContentTop();
+        const int editorRight = editor.editorContentRight();
+        const int editorBottom = editor.editorContentBottom();
+        const int horizontalTop = editor.horizontalScrollbarTop();
+        const int horizontalBottom = horizontalTop + editor.horizontalScrollbarHeight();
+        const int wrappedStatusTop = editor.height - editor.statusBarHeight();
+        bool viewportPixelsChanged = false;
+        bool outsideViewportUnchanged = true;
+        for (int y = 0; y < wrappedStatusTop; ++y) {
+            for (int x = 0; x < editor.width; ++x) {
+                const size_t index = size_t(y) * editor.width + size_t(x);
+                const bool inViewport = x >= editorLeft && x < editorRight &&
+                    ((y >= editorTop && y < editorBottom) || (y >= horizontalTop && y < horizontalBottom));
+                if (inViewport) viewportPixelsChanged |= wrappedBefore[index] != editor.softwarePixels[index];
+                else outsideViewportUnchanged &= wrappedBefore[index] == editor.softwarePixels[index];
+            }
+        }
+        require(viewportPixelsChanged, "wrapped edit should update editor viewport pixels");
+        require(outsideViewportUnchanged, "wrapped edit should preserve pixels outside the editor viewport");
+
         const auto savedTerminalOutput = editor.terminalOutput;
         const auto savedTerminalColors = editor.terminalOutputColors;
         const size_t savedTerminalScroll = editor.terminalScroll;

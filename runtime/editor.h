@@ -177,8 +177,10 @@ private:
     void redrawSoftwareStatusBar();
     bool redrawSoftwareCaret();
     bool redrawSoftwareLine(size_t row);
+    bool redrawSoftwareEditor();
     bool redrawOpenGLLine(size_t row);
     void draw();
+    void drawEditorContents();
     void drawLine(size_t row, bool& blockComment, size_t visualRow = static_cast<size_t>(-1),
                   size_t startColumn = 0, size_t endColumn = static_cast<size_t>(-1), bool firstVisualRow = true);
     void drawCaret();
@@ -495,7 +497,7 @@ private:
     bool imagePixelLayoutMatches = false;
 #endif
     int partialRedrawLine = -1;
-    bool partialRedrawCaret = false, debugRedraw = false;
+    bool partialRedrawCaret = false, partialRedrawEditor = false, debugRedraw = false;
     PanelRedraw partialRedrawPanel = PanelRedraw::NoPanel;
     struct CaretBackground {
         int x = 0, y = 0, width = 0, height = 0;

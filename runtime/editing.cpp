@@ -18,6 +18,7 @@ void Editor::updateSelection() {
 
 void Editor::deleteSelection() {
     if (!hasSelection()) return;
+    partialRedrawEditor = true;
     horizontalExtentDirty = true;
     size_t startLine = selectionAnchorLine, startColumn = selectionAnchorColumn;
     size_t endLine = cursorLine, endColumn = cursorColumn;
@@ -38,6 +39,7 @@ void Editor::deleteSelection() {
 }
 
 void Editor::insertText(const std::string& text) {
+    if (!text.empty()) partialRedrawEditor = true;
     horizontalExtentDirty = true;
     if (hasSelection()) deleteSelection();
     for (char ch : text) {
