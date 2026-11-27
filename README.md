@@ -1,3 +1,7 @@
+# Citext
+is a vscode like text editor with terminal and file explorer. It focuses on fast startup and fast rendering. It features fast startup using X11 and software rendering, and high performance rendering using opengl. 
+
+
 # Font Rendering Test
 
 A C++17 text editor and rendering benchmark with Linux/X11 and Windows backends. The Linux benchmark compares SDL, GLFW, and X11 window paths with FreeType, Cairo, pixel-font, and OpenGL text renderers.

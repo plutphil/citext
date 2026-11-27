@@ -99,9 +99,11 @@ int Editor::run() {
     auto updatePointerArea = [&](int x, int y) {
         updatePointerCursor(x, y);
         updateTabCloseHover(x, y);
-        bool overEditor = x >= editorContentLeft() && x < width && y >= editorContentTop() && y < editorContentBottom();
+        bool overEditor = x >= editorContentLeft() && x < editorContentRight() &&
+                          y >= editorContentTop() && y < editorContentBottom();
         if (pointerOverEditorArea != overEditor) {
             pointerOverEditorArea = overEditor;
+            if (!dirty) partialRedrawEditor = true;
             dirty = true;
         }
     };
